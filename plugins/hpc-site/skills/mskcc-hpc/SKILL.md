@@ -28,6 +28,7 @@ about its own finding.
 | Submitting through slurm-mcp | `references/slurm_mcp.md` | `submit_batch` injects `--mem`/`--time` on the command line, overriding script directives and conflicting with `--mem-per-cpu`. No `--array` support. |
 | Benchmarking runtime / memory | `references/gnu_time.md` | `/usr/bin/time` does not exist on this cluster. Install GNU time via conda and resolve it dynamically. |
 | Wrapping samtools/bcftools/htslib in a pipeline | `references/apptainer_vs_conda.md` | The NFS-backed conda env pays a 1–2 M page-fault cold-start tax per fresh node. Prefer the SIF for short high-fan-out rules. |
+| A CUDA container dies with "no kernel image is available for execution on the device"; a GPU array where most tasks pass and one fails | `references/gpu_arch_mismatch.md` | `componc_gpu_batch` is heterogeneous and `--gres=gpu:1` takes whatever is free. The Blackwell nodes `iscr[001-003]` are newer than older containers' torch builds. `--exclude=iscr001,iscr002,iscr003`, and always COUNT array states. |
 | Serving a local LLM on iris | `references/vllm_iris.md` | `componc_gpu` is not a valid partition name; L40S 48 GB cannot hold a 30B BF16 model — force `--gres=gpu:a100:1`. |
 | Pulling results off iris to a laptop, especially into OneDrive/Dropbox; a bulk transfer that keeps dying | `references/cloud_sync_destination.md` | rsync exit **11** (`Operation timed out (60)`) is a *local* cloud-sync stall, not the VPN — that's **255**. Let `bulk-pull.sh` retry; never diagnose from `ps`. |
 
