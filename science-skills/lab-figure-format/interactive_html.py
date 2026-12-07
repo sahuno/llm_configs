@@ -1347,12 +1347,19 @@ html, body {
   display: block;
   width: 100%;
   height: 100%;
-  cursor: grab;
+  cursor: default;
   touch-action: none;
 }
+#plot-canvas.in-panel { cursor: grab; }
 #plot-canvas.dragging { cursor: grabbing; }
 #plot-canvas.box-zoom { cursor: crosshair; }
 #plot-canvas.hovering { cursor: pointer; }
+body.embedded .toolbar { padding: 5px 8px; gap: 5px; }
+body.embedded .title-main { font-size: 12.5px; max-width: 240px; }
+body.embedded .search-input { width: 140px; padding: 4px 24px 4px 8px; font-size: 11.5px; }
+body.embedded .btn { padding: 4px 7px; font-size: 11.5px; }
+body.embedded .statusbar { display: none; }
+body.embedded .stage-wrap { padding: 6px; gap: 5px; }
 .panel-overlays {
   position: absolute;
   inset: 0;
@@ -1557,8 +1564,11 @@ html, body {
   transition: opacity 0.2s;
 }
 .toast.show { opacity: 0.95; }
-@media (max-width: 820px) {
-  .inspector { position: absolute; right: 0; top: 0; bottom: 0; z-index: 30; width: 300px; max-width: 86vw; }
+@media (max-width: 960px) {
+  .inspector {
+    position: absolute; right: 0; top: 0; bottom: 0; z-index: 30;
+    width: 300px; max-width: 82vw; box-shadow: -6px 0 24px rgba(15, 23, 42, 0.22);
+  }
 }
 </style>
 </head>
@@ -1952,6 +1962,17 @@ html, body {
   const statZoomEl = document.getElementById("stat-zoom");
   const statRenderEl = document.getElementById("stat-render");
 
+  const isEmbedded = (window.parent && window.parent !== window);
+  if (isEmbedded) document.body.classList.add("embedded");
+  const startCollapsed = isEmbedded || window.innerWidth < 980;
+  if (startCollapsed) {
+    inspectorEl.classList.add("collapsed");
+  }
+  const sidebarBtnInit = document.getElementById("btn-sidebar");
+  if (sidebarBtnInit && startCollapsed) {
+    sidebarBtnInit.setAttribute("aria-expanded", "false");
+    sidebarBtnInit.title = "Show inspector";
+  }
   let toastTimer = null;
   function showToast(msg) {
     toastEl.textContent = msg;
@@ -2411,10 +2432,10 @@ html, body {
     return String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]));
   }
 
-  // ---- Layout & Coordinate Mapping ---------------------------------------
+  // ---- Layout & Coordinate Mapping (Aspect-Preserving, Zero Squish) -------
   function computePanelRects() {
     const W = state.canvasW, H = state.canvasH;
-    const padL = 62, padR = 24, padT = 34, padB = 46;
+    const padL = 62, padR = 26, padT = 34, padB = 46;
     overlaysEl.innerHTML = "";
 
     if (state.maximizedPanelIdx !== null) {
@@ -2424,17 +2445,33 @@ html, body {
       return;
     }
 
+    // Preserve authored figure aspect ratio cleanly so panels never squish on tall/narrow/wide screens
+    const authW = Math.max(1.5, Number(SCENE.figsize_in?.[0] || 7.2));
+    const authH = Math.max(1.5, Number(SCENE.figsize_in?.[1] || 4.8));
+    const authAspect = authW / authH;
+    const availW = Math.max(160, W - 24);
+    const availH = Math.max(140, H - 20);
+    // Keep panels faithful to authored proportions (within ±12% before letterboxing) so wide figures never squish tall
+    const stageAspect = availW / availH;
+    const targetAspect = Math.max(authAspect * 0.90, Math.min(authAspect * 1.15, stageAspect));
+    let boxW = availW, boxH = availW / targetAspect;
+    if (boxH > availH) { boxH = availH; boxW = availH * targetAspect; }
+    const ox = Math.round((W - boxW) / 2);
+    const oy = Math.round((H - boxH) / 2);
+
     if (state.panels.length === 1) {
       const p = state.panels[0];
       const extraR = state.colorbars.length ? 76 : padR;
-      p.rect = { x: padL, y: padT, w: Math.max(80, W - padL - extraR), h: Math.max(80, H - padT - padB) };
+      const pw = Math.max(80, Math.round(boxW - padL - extraR));
+      const ph = Math.max(80, Math.round(boxH - padT - padB));
+      p.rect = { x: ox + padL, y: oy + padT, w: pw, h: ph };
+      if (state.colorbars.length) {
+        state.colorbars[0].rect = { x: p.rect.x + p.rect.w + 14, y: p.rect.y, w: 14, h: p.rect.h };
+      }
       return;
     }
 
-    // Preserve matplotlib normalized figure bounding boxes cleanly with inner margins
-    const availW = Math.max(120, W - 28);
-    const availH = Math.max(120, H - 28);
-    // Compute bounding hull of all panels + colorbars to maximize viewport fill
+    // Compute bounding hull of all panels + colorbars inside the aspect-fitted box
     let minX = 1, maxX = 0, minY = 1, maxY = 0;
     for (const p of state.panels) {
       minX = Math.min(minX, p.bbox[0]);
@@ -2450,10 +2487,10 @@ html, body {
     }
     const spanX = Math.max(0.1, maxX - minX);
     const spanY = Math.max(0.1, maxY - minY);
-    const innerX = padL;
-    const innerY = padT;
-    const innerW = Math.max(120, availW - padL - 20);
-    const innerH = Math.max(120, availH - padT - padB);
+    const innerX = ox + padL;
+    const innerY = oy + padT;
+    const innerW = Math.max(120, boxW - padL - (state.colorbars.length ? 68 : 22));
+    const innerH = Math.max(120, boxH - padT - padB);
 
     state.panels.forEach((p, idx) => {
       const nx = (p.bbox[0] - minX) / spanX;
@@ -2463,8 +2500,8 @@ html, body {
       p.rect = {
         x: Math.round(innerX + nx * innerW),
         y: Math.round(innerY + ny * innerH),
-        w: Math.max(60, Math.round(nw * innerW)),
-        h: Math.max(60, Math.round(nh * innerH)),
+        w: Math.max(52, Math.round(nw * innerW)),
+        h: Math.max(52, Math.round(nh * innerH)),
       };
       addPanelOverlayButton(p, idx, false);
     });
@@ -2835,24 +2872,33 @@ html, body {
         ctx.restore();
       }
 
-      // Highlight linked cross-panel / cross-figure matches
+      // Highlight linked cross-panel / cross-figure matches (adaptive opacity for dense clusters)
       if (state.linkedMatches.length > 0) {
         ctx.save();
+        let panelPts = 0;
+        for (const m of state.linkedMatches) {
+          if (m.panelIdx === pIdx && (m.kind === "scatter" || m.kind === "line")) panelPts++;
+        }
+        const denseLink = panelPts > 400;
         let drawnRings = 0;
-        const maxRings = 4000;
+        const maxRings = denseLink ? 1500 : 4000;
+        const step = denseLink && panelPts > maxRings ? Math.max(1, Math.floor(panelPts / maxRings)) : 1;
+        let seenPt = 0;
         for (const m of state.linkedMatches) {
           if (m.panelIdx !== pIdx) continue;
           const l = p.layers[m.layerIdx];
           if (!l || (l.label && state.hiddenSeries.has(l.label))) continue;
           if (m.kind === "scatter" || m.kind === "line") {
+            if ((seenPt++ % step) !== 0) continue;
             if (drawnRings >= maxRings) continue;
             const px = r.x + (l.sx[m.idx] - sx0) * invDx;
             const py = r.y + r.h - (l.sy[m.idx] - sy0) * invDy;
             if (px < r.x - 10 || px > r.x + r.w + 10 || py < r.y - 10 || py > r.y + r.h + 10) continue;
             ctx.strokeStyle = highlightColor;
-            ctx.lineWidth = 1.9;
+            ctx.globalAlpha = denseLink ? 0.55 : 0.95;
+            ctx.lineWidth = denseLink ? 1.25 : 1.9;
             ctx.beginPath();
-            ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+            ctx.arc(px, py, denseLink ? 3.5 : 5.5, 0, Math.PI * 2);
             ctx.stroke();
             drawnRings++;
           } else if (m.kind === "bar") {
@@ -2862,6 +2908,7 @@ html, body {
             const bx1 = r.x + (toScale(b.x + b.w, p.xscale) - sx0) * invDx;
             const by0 = r.y + r.h - (toScale(b.y, p.yscale) - sy0) * invDy;
             const by1 = r.y + r.h - (toScale(b.y + b.h, p.yscale) - sy0) * invDy;
+            ctx.globalAlpha = 1.0;
             ctx.strokeStyle = highlightColor;
             ctx.lineWidth = 2.8;
             ctx.strokeRect(Math.min(bx0, bx1), Math.min(by0, by1), Math.abs(bx1 - bx0), Math.abs(by1 - by0));
@@ -2873,6 +2920,7 @@ html, body {
             const yB = r.y + r.h - (toScale(e[3], p.yscale) - sy0) * invDy;
             const dx0 = Math.min(xA, xB), dw = Math.abs(xB - xA);
             const dy0 = Math.min(yA, yB), dh = Math.abs(yB - yA);
+            ctx.globalAlpha = 1.0;
             ctx.strokeStyle = highlightColor;
             ctx.lineWidth = 2.6;
             if (m.kind === "heatmap_row") {
@@ -2966,6 +3014,21 @@ html, body {
           ctx.strokeStyle = isSelected ? highlightColor : accentColor;
           ctx.lineWidth = 2.4;
           ctx.strokeRect(Math.min(bx0, bx1), Math.min(by0, by1), Math.abs(bx1 - bx0), Math.abs(by1 - by0));
+        } else if (item.kind === "heatmap") {
+          const l = p.layers[item.layerIdx];
+          const e = l.extent;
+          const xA = r.x + (toScale(e[0], p.xscale) - sx0) * invDx;
+          const xB = r.x + (toScale(e[1], p.xscale) - sx0) * invDx;
+          const yA = r.y + r.h - (toScale(e[2], p.yscale) - sy0) * invDy;
+          const yB = r.y + r.h - (toScale(e[3], p.yscale) - sy0) * invDy;
+          const dx0 = Math.min(xA, xB), dw = Math.abs(xB - xA);
+          const dy0 = Math.min(yA, yB), dh = Math.abs(yB - yA);
+          const cw = dw / Math.max(1, l.cols), ch = dh / Math.max(1, l.rows);
+          const cx = dx0 + item.col * cw;
+          const cy = l.origin === "lower" ? (dy0 + dh - (item.row + 1) * ch) : (dy0 + item.row * ch);
+          ctx.strokeStyle = isSelected ? highlightColor : textColor;
+          ctx.lineWidth = isSelected ? 2.6 : 2.0;
+          ctx.strokeRect(cx + 1, cy + 1, Math.max(2, cw - 2), Math.max(2, ch - 2));
         } else {
           ctx.fillStyle = item.color || accentColor;
           ctx.strokeStyle = isSelected ? highlightColor : textColor;
@@ -3045,7 +3108,14 @@ html, body {
         ctx.textAlign = "left";
         ctx.textBaseline = "bottom";
         ctx.font = "700 12.5px Arial, Helvetica, sans-serif";
-        const heading = state.panels.length > 1 ? `${p.letter}. ${p.title || ""}`.trim() : p.title;
+        let heading = state.panels.length > 1 ? `${p.letter}. ${p.title || ""}`.trim() : p.title;
+        const maxTitleW = state.panels.length > 1 ? Math.max(36, r.w - 30) : Math.max(60, r.w);
+        if (ctx.measureText(heading).width > maxTitleW) {
+          while (heading.length > 3 && ctx.measureText(heading + "…").width > maxTitleW) {
+            heading = heading.slice(0, -1);
+          }
+          heading += "…";
+        }
         ctx.fillText(heading, r.x, r.y - 7);
       }
     }
@@ -3211,24 +3281,31 @@ html, body {
       }
     }
 
-    // 3. Heatmap cell hit test
+    // 3. Heatmap cell hit test (exact screen-space alignment with rendered bitmap!)
     for (let li = p.layers.length - 1; li >= 0; li--) {
       const l = p.layers[li];
       if (l.type !== "heatmap") continue;
       const e = l.extent;
-      const dxVal = fromScale(screenToScaleX(p, mx), p.xscale);
-      const dyVal = fromScale(screenToScaleY(p, my), p.yscale);
-      const xLo = Math.min(e[0], e[1]), xHi = Math.max(e[0], e[1]);
-      const yLo = Math.min(e[2], e[3]), yHi = Math.max(e[2], e[3]);
-      if (dxVal >= xLo && dxVal <= xHi && dyVal >= yLo && dyVal <= yHi) {
-        const col = Math.max(0, Math.min(l.cols - 1, Math.floor(((dxVal - xLo) / ((xHi - xLo) || 1)) * l.cols)));
-        const rawR = Math.floor(((dyVal - yLo) / ((yHi - yLo) || 1)) * l.rows);
-        const row = l.origin === "lower" ? Math.max(0, Math.min(l.rows - 1, rawR)) : Math.max(0, Math.min(l.rows - 1, l.rows - 1 - rawR));
+      const xA = r.x + (toScale(e[0], p.xscale) - sx0) * invDx;
+      const xB = r.x + (toScale(e[1], p.xscale) - sx0) * invDx;
+      const yA = r.y + r.h - (toScale(e[2], p.yscale) - sy0) * invDy;
+      const yB = r.y + r.h - (toScale(e[3], p.yscale) - sy0) * invDy;
+      const dx0 = Math.min(xA, xB), dw = Math.abs(xB - xA);
+      const dy0 = Math.min(yA, yB), dh = Math.abs(yB - yA);
+      if (mx >= dx0 && mx <= dx0 + dw && my >= dy0 && my <= dy0 + dh) {
+        const col = Math.max(0, Math.min(l.cols - 1, Math.floor(((mx - dx0) / (dw || 1)) * l.cols)));
+        const fracY = (my - dy0) / (dh || 1);
+        const row = l.origin === "lower"
+          ? Math.max(0, Math.min(l.rows - 1, Math.floor((1 - fracY) * l.rows)))
+          : Math.max(0, Math.min(l.rows - 1, Math.floor(fracY * l.rows)));
         const val = l.values[row * l.cols + col];
         const colName = (p.xticks && p.xticks.labels[col]) ? p.xticks.labels[col] : `col ${col}`;
         const rowName = (p.yticks && p.yticks.labels[row]) ? p.yticks.labels[row] : `row ${row}`;
+        const dxVal = fromScale(screenToScaleX(p, mx), p.xscale);
+        const dyVal = fromScale(screenToScaleY(p, my), p.yscale);
         return {
           panelIdx: pIdx, kind: "heatmap", layerIdx: li, pointIdx: row * l.cols + col,
+          row, col,
           series: l.label, x: dxVal, y: dyVal, color: themeColor("--accent"),
           label: `${rowName} × ${colName}`,
           fields: { row: rowName, column: colName, value: val },
@@ -3722,10 +3799,13 @@ html, body {
       return;
     }
 
-    // Hover hit test
-    const hit = hitTest(pos.x, pos.y);
+    // Hover hit test + accurate context-aware cursor
+    const inPanel = panelAt(pos.x, pos.y) >= 0;
+    const hit = inPanel ? hitTest(pos.x, pos.y) : null;
     const changed = (hit?.pointIdx !== state.hovered?.pointIdx) || (hit?.layerIdx !== state.hovered?.layerIdx) || (hit?.panelIdx !== state.hovered?.panelIdx);
     state.hovered = hit;
+    canvas.classList.toggle("in-panel", inPanel && state.mode === "pan" && !hit);
+    canvas.classList.toggle("box-zoom", inPanel && (state.mode === "box" || state.mode === "brush") && !hit);
     canvas.classList.toggle("hovering", Boolean(hit));
     showTooltip(hit, e.clientX, e.clientY);
     if (changed) requestRender();
@@ -3768,7 +3848,7 @@ html, body {
         state.selected = hit;
         if (e.shiftKey) togglePin(hit);
         applyLinkedTokens(extractTokensFromDatum(hit), "", true);
-        if (inspectorEl.classList.contains("collapsed")) {
+        if (!isEmbedded && window.innerWidth >= 980 && inspectorEl.classList.contains("collapsed")) {
           inspectorEl.classList.remove("collapsed");
           resizeCanvas();
         }
@@ -3783,6 +3863,7 @@ html, body {
   });
 
   canvas.addEventListener("pointerleave", () => {
+    canvas.classList.remove("in-panel", "hovering", "box-zoom");
     if (state.hovered) { state.hovered = null; requestRender(); }
     showTooltip(null);
   });
@@ -3871,7 +3952,15 @@ html, body {
     }
   });
 
+  let lastNarrow = startCollapsed;
   function resizeCanvas() {
+    const nowNarrow = isEmbedded || window.innerWidth < 980;
+    if (nowNarrow && !lastNarrow && !inspectorEl.classList.contains("collapsed")) {
+      inspectorEl.classList.add("collapsed");
+      sidebarBtn.setAttribute("aria-expanded", "false");
+      sidebarBtn.title = "Show inspector";
+    }
+    lastNarrow = nowNarrow;
     const rect = stageEl.getBoundingClientRect();
     state.canvasW = Math.max(200, Math.floor(rect.width));
     state.canvasH = Math.max(180, Math.floor(rect.height));

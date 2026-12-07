@@ -563,21 +563,31 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 
   // ---- Interactive Dependency DAG -----------------------------------------
   function computeReach(startId) {
-    const down = new Set([startId]), up = new Set([startId]);
+    // Causal blast radius follows data/script/plate edges only (never jumps across sibling linked_figure links)
+    const down = new Set([startId]), up = new Set([startId]), linked = new Set();
     const qD = [startId], qU = [startId];
     while (qD.length) {
       const cur = qD.shift();
       for (const e of ATLAS.edges) {
+        if (e.kind === "linked_figure") continue;
         if (e.from === cur && !down.has(e.to)) { down.add(e.to); qD.push(e.to); }
       }
     }
     while (qU.length) {
       const cur = qU.shift();
       for (const e of ATLAS.edges) {
+        if (e.kind === "linked_figure") continue;
         if (e.to === cur && !up.has(e.from)) { up.add(e.from); qU.push(e.from); }
       }
     }
-    return { down, up };
+    if (startId.startsWith("fig:")) {
+      for (const e of ATLAS.edges) {
+        if (e.kind !== "linked_figure") continue;
+        if (e.from === startId) linked.add(e.to);
+        if (e.to === startId) linked.add(e.from);
+      }
+    }
+    return { down, up, linked };
   }
 
   function renderDag() {
@@ -617,9 +627,17 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
       if (!a || !b) continue;
       let cls = "edge-path";
       if (reach) {
-        if (reach.down.has(e.from) && reach.down.has(e.to)) cls += " edge-hi";
-        else if (reach.up.has(e.from) && reach.up.has(e.to)) cls += " edge-up";
-        else cls += " edge-dim";
+        if (e.kind === "linked_figure") {
+          const isDirectSibling = (e.from === state.selectedNodeId && reach.linked.has(e.to))
+            || (e.to === state.selectedNodeId && reach.linked.has(e.from));
+          cls += isDirectSibling ? " edge-up" : " edge-dim";
+        } else if (reach.down.has(e.from) && reach.down.has(e.to)) {
+          cls += " edge-hi";
+        } else if (reach.up.has(e.from) && reach.up.has(e.to)) {
+          cls += " edge-up";
+        } else {
+          cls += " edge-dim";
+        }
       }
       if (e.kind === "linked_figure") {
         // Curved vertical arc on right edge of figures column
@@ -638,7 +656,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     // Nodes
     for (const [id, pos] of nodePos.entries()) {
       const item = nodeMap.get(id);
-      const active = !reach || reach.down.has(id) || reach.up.has(id);
+      const active = !reach || reach.down.has(id) || reach.up.has(id) || reach.linked.has(id);
       const isSel = id === state.selectedNodeId;
       const stale = item.stale_by?.length > 0;
       const lbl = item.label.length > 28 ? item.label.slice(0, 26) + "…" : item.label;
@@ -665,6 +683,12 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     });
   }
 
+  function shortPath(p) {
+    const s = String(p || "");
+    const parts = s.split(/[\\/]/);
+    return parts.length > 2 ? parts.slice(-2).join("/") : s;
+  }
+
   function renderDagInspector(nodeMap) {
     const info = document.getElementById("dag-info");
     if (!state.selectedNodeId) {
@@ -672,22 +696,31 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
       return;
     }
     const item = nodeMap.get(state.selectedNodeId);
-    const { down, up } = computeReach(state.selectedNodeId);
+    const { down, up, linked } = computeReach(state.selectedNodeId);
     const downFigs = Array.from(down).filter(id => id.startsWith("fig:") && id !== state.selectedNodeId).map(id => nodeMap.get(id));
-    const upInputs = Array.from(up).filter(id => id.startsWith("in:")).map(id => nodeMap.get(id));
-    let html = `<div style="font-weight:700;font-size:13px;color:var(--text);margin-bottom:6px">${esc(item.label)}</div>`;
-    if (item.path) html += `<div style="font-family:var(--mono);font-size:11px;margin-bottom:8px;word-break:break-all">${esc(item.path)}</div>`;
+    const downPlates = Array.from(down).filter(id => id.startsWith("out:") && id !== state.selectedNodeId).map(id => nodeMap.get(id));
+    const upInputs = Array.from(up).filter(id => id.startsWith("in:") && id !== state.selectedNodeId).map(id => nodeMap.get(id));
+    const linkedFigs = Array.from(linked).map(id => nodeMap.get(id)).filter(Boolean);
+
+    let html = `<div style="font-weight:700;font-size:13px;color:var(--text);margin-bottom:4px">${esc(item.label)}</div>`;
+    if (item.path) html += `<div style="font-family:var(--mono);font-size:11px;margin-bottom:8px;overflow-wrap:anywhere" title="${esc(item.path)}">${esc(shortPath(item.path))}</div>`;
     if (item.kind === "figure" && item.formats?.html) {
       html += `<div style="margin-bottom:8px"><a class="btn btn-primary" href="${esc(item.formats.html)}" target="_blank">Open Interactive Figure</a></div>`;
     }
     if (downFigs.length) {
-      html += `<div style="margin-top:6px"><b>Downstream affected figures (${downFigs.length}):</b><ul style="margin:4px 0 0 16px;padding:0">${downFigs.map(f => `<li>${esc(f.title)}</li>`).join("")}</ul></div>`;
+      html += `<div style="margin-top:6px"><b>Downstream affected figures (${downFigs.length}):</b><ul style="margin:4px 0 0 16px;padding:0">${downFigs.map(f => `<li style="overflow-wrap:anywhere">${esc(f.title)}</li>`).join("")}</ul></div>`;
+    }
+    if (downPlates.length) {
+      html += `<div style="margin-top:6px"><b>Downstream plates (${downPlates.length}):</b><ul style="margin:4px 0 0 16px;padding:0;font-family:var(--mono);font-size:11px">${downPlates.map(o => `<li style="overflow-wrap:anywhere" title="${esc(o.path)}">${esc(shortPath(o.path))}</li>`).join("")}</ul></div>`;
     }
     if (upInputs.length) {
-      html += `<div style="margin-top:6px"><b>Upstream inputs (${upInputs.length}):</b><ul style="margin:4px 0 0 16px;padding:0;font-family:var(--mono);font-size:11px">${upInputs.map(i => `<li>${esc(i.path)}</li>`).join("")}</ul></div>`;
+      html += `<div style="margin-top:6px"><b>Upstream inputs (${upInputs.length}):</b><ul style="margin:4px 0 0 16px;padding:0;font-family:var(--mono);font-size:11px">${upInputs.map(i => `<li style="overflow-wrap:anywhere" title="${esc(i.path)}">${esc(shortPath(i.path))}</li>`).join("")}</ul></div>`;
+    }
+    if (linkedFigs.length) {
+      html += `<div style="margin-top:6px"><b>Linked companion figures (${linkedFigs.length}):</b><ul style="margin:4px 0 0 16px;padding:0">${linkedFigs.map(f => `<li style="overflow-wrap:anywhere">${esc(f.title)}</li>`).join("")}</ul></div>`;
     }
     if (item.stale_by?.length) {
-      html += `<div style="margin-top:8px;color:var(--warn)"><b>Stale warning:</b> newer upstream file(s): ${esc(item.stale_by.join(", "))}</div>`;
+      html += `<div style="margin-top:8px;color:var(--warn);overflow-wrap:anywhere"><b>Stale warning:</b> newer upstream file(s): ${esc(item.stale_by.map(shortPath).join(", "))}</div>`;
     }
     info.innerHTML = html;
   }
