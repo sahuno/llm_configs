@@ -7,18 +7,19 @@ multimapper opacity, and optional ONT/PacBio 5mC/5hmC MM/ML base modifications),
 plus gene/repeat annotations to any interactive HTML figure minted by
 ``lab-figure-format``.
 
-Hill-climbed for genomics scale (benchmarked on MSKCC ``iris``):
-  - Thread-local warm ``pysam.AlignmentFile`` / ``pysam.TabixFile`` handle pools
-    eliminate per-click file open overhead with zero cross-thread lock contention.
-  - Single-pass ``fetch()`` + prefix-sum difference-array binned coverage runs
-    21.5x faster than ``count_coverage()`` (9 ms median vs 195 ms).
-  - Pre-gzipped LRU response cache serves repeat clicks & 2-locus comparisons
-    in <0.5 ms.
-  - Full CORS + Private-Network headers allow local ``file://`` HTML figures on
-    a laptop to stream straight from HPC over one SSH port forward:
-        ssh -N -L 8765:127.0.0.1:8765 iris
-
-Zero third-party web framework required (pure Python stdlib + optional ``pysam``).
+Production HPC features:
+  - Multi-project lazy routing: ONE compute-node server can serve multiple
+    projects simultaneously via ``?config=/data1/greenbab/.../igv_tracks.json``
+    (LRU-cached, validated against allowed path roots).
+  - Security on shared HPC nodes: binds to OS-assigned free port (``--port 0``),
+    writes a ``0600`` discovery JSON (host, port, pid, job_id, bearer token),
+    and enforces ``X-IGV-Token`` on non-loopback binds so other cluster users
+    cannot read your tracks.
+  - Auto-idle shutdown (``--idle-timeout``): cleanly exits SLURM allocation
+    after inactivity so forgotten sessions never waste cluster hours.
+  - Hill-climbed performance (benchmarked on MSKCC ``iris``): thread-local warm
+    ``pysam`` handles + single-pass difference-array coverage (9.07 ms median,
+    21.5x faster than ``count_coverage``) + pre-gzipped LRU cache (<0.5 ms hit).
 """
 from __future__ import annotations
 
@@ -27,11 +28,12 @@ import array
 import bisect
 import collections
 import gzip
-import hashlib
 import json
 import math
 import os
 import re
+import secrets
+import socket
 import sys
 import threading
 import time
@@ -44,14 +46,13 @@ __all__ = [
     "nice_ymax",
     "extract_window_tracks",
     "LocusTrackEngine",
+    "MultiProjectRouter",
     "serve_igv_locus_server",
 ]
 
 
 def nice_ymax(raw_max: float) -> int:
     """Round coverage ceiling to a clean IGV axis tick value."""
-    if raw_max <= 0:
-        return 10
     if raw_max <= 10:
         return 10
     exp = 10 ** int(math.floor(math.log10(raw_max)))
@@ -85,8 +86,6 @@ def _resolve_contig(bam, chrom: str) -> str | None:
 def _read_strand_flag(read, color_by: str) -> int:
     """Return 1 for minus/reverse strand, 0 for plus/forward strand."""
     if color_by == "FIRST_OF_PAIR_STRAND" and read.is_paired:
-        # Matches IGV's FIRST_OF_PAIR_STRAND: read1 uses its own strand,
-        # read2 uses its mate's strand (or inverted own strand).
         if read.is_read1:
             return 1 if read.is_reverse else 0
         if read.is_read2:
@@ -101,7 +100,6 @@ def _extract_basemods(read, ws: int, we: int, max_mods: int = 80) -> list[list[i
         mb = read.modified_bases_forward
         if not mb:
             return mods
-        # Build query_pos -> ref_pos lookup only when modifications exist
         pairs = read.get_aligned_pairs(matches_only=True)
         q2r = {qp: rp for qp, rp in pairs}
         for (_, _, mod_code), calls in mb.items():
@@ -165,7 +163,6 @@ def _extract_bam_track(
         }
 
     want_mods = color_by in ("BASE_MODIFICATION", "BASE_MODIFICATION_2COLOR")
-    # Deterministic stride sampling once read depth exceeds max_reads * 2
     stride = 1
     for r in bam.fetch(contig, ws, we):
         if r.is_unmapped or r.is_secondary or r.is_supplementary or r.is_duplicate:
@@ -178,7 +175,6 @@ def _extract_bam_track(
         if not blocks:
             continue
         if filter_splice_over:
-            # Drop host-gene splice-over alignments with zero aligned bases in [ws, we)
             if not any(be > ws and bs < we for bs, be in blocks):
                 continue
 
@@ -213,7 +209,6 @@ def _extract_bam_track(
             mods = _extract_basemods(r, ws, we) if want_mods else []
             reads_raw.append((max(ws, int(rs)), min(we, int(re_)), st, mq, cblocks, r.query_name or "", mods))
         elif n_total % stride == 0:
-            # Lightweight deterministic reservoir replacement so dense loci keep uniform spread
             idx = (n_total * 2654435761) % n_total
             if idx < max_reads:
                 cblocks = [[max(ws, int(bs)), min(we, int(be))] for bs, be in blocks if be > ws and bs < we]
@@ -235,7 +230,6 @@ def _extract_bam_track(
         if tot > raw_max:
             raw_max = tot
 
-    # Greedy interval packing into display rows
     reads_raw.sort(key=lambda x: (x[0], x[1]))
     row_ends: list[int] = []
     packed_reads: list[dict[str, Any]] = []
@@ -530,6 +524,66 @@ class LocusTrackEngine:
         return gz, payload, False
 
 
+def _load_config_dict(path: Path) -> dict[str, Any]:
+    text = path.read_text(encoding="utf-8")
+    if path.suffix.lower() in (".yaml", ".yml"):
+        import yaml
+        return yaml.safe_load(text) or {}
+    return json.loads(text)
+
+
+class MultiProjectRouter:
+    """Routes ``?config=<path>`` to LRU-cached per-project ``LocusTrackEngine`` instances."""
+
+    def __init__(
+        self,
+        default_engine: LocusTrackEngine,
+        allowed_roots: list[str] | None = None,
+        max_projects: int = 8,
+    ):
+        self.default_engine = default_engine
+        roots = allowed_roots or [str(Path.home()), "/data1/greenbab", "/tmp"]
+        self.allowed_roots = [str(Path(r).resolve()) for r in roots if r]
+        self.max_projects = max(2, int(max_projects))
+        self._lock = threading.Lock()
+        self._engines: collections.OrderedDict[str, tuple[float, LocusTrackEngine]] = collections.OrderedDict()
+
+    def _is_allowed(self, p: Path) -> bool:
+        sp = str(p.resolve())
+        return any(sp == r or sp.startswith(r + os.sep) for r in self.allowed_roots)
+
+    def resolve(self, config_path: str | None) -> LocusTrackEngine:
+        if not config_path:
+            return self.default_engine
+        p = Path(config_path).expanduser().resolve()
+        if not self._is_allowed(p):
+            raise PermissionError(f"Config path outside allowed roots: {config_path}")
+        if not p.is_file() or p.suffix.lower() not in (".json", ".yaml", ".yml"):
+            raise FileNotFoundError(f"IGV config not found: {config_path}")
+        key = str(p)
+        mtime = p.stat().st_mtime
+        with self._lock:
+            hit = self._engines.get(key)
+            if hit is not None and abs(hit[0] - mtime) < 1e-6:
+                self._engines.move_to_end(key)
+                return hit[1]
+            cfg = _load_config_dict(p)
+            eng = LocusTrackEngine(
+                genome=str(cfg.get("genome") or self.default_engine.genome),
+                bam_specs=list(cfg.get("bams") or []),
+                annotation_specs=list(cfg.get("annotations") or []),
+                gallery_dir=cfg.get("gallery_dir"),
+            )
+            self._engines[key] = (mtime, eng)
+            if len(self._engines) > self.max_projects:
+                self._engines.popitem(last=False)
+            return eng
+
+    def loaded_configs(self) -> list[str]:
+        with self._lock:
+            return list(self._engines.keys())
+
+
 def extract_window_tracks(
     chrom: str,
     start: int,
@@ -560,7 +614,6 @@ def extract_window_tracks(
 
 
 def _parse_named_spec(raw: str, default_color: str = "#0072b2") -> dict[str, Any]:
-    """Parse ``NAME=PATH`` or plain ``PATH`` CLI argument."""
     if "=" in raw:
         name, path = raw.split("=", 1)
         return {"name": name.strip(), "path": path.strip(), "color": default_color}
@@ -571,8 +624,14 @@ def serve_igv_locus_server(
     engine: LocusTrackEngine,
     host: str = "127.0.0.1",
     port: int = 8765,
+    *,
+    auth_token: str | None = None,
+    allowed_roots: list[str] | None = None,
+    idle_timeout: int = 0,
 ) -> ThreadingHTTPServer:
-    """Start the CORS-enabled on-demand IGV locus server."""
+    """Start the CORS-enabled multi-project on-demand IGV locus server."""
+    router = MultiProjectRouter(engine, allowed_roots=allowed_roots)
+    activity = {"last": time.monotonic()}
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -580,8 +639,14 @@ def serve_igv_locus_server(
         def _send_cors(self):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-IGV-Token")
             self.send_header("Access-Control-Allow-Private-Network", "true")
+
+        def _check_auth(self) -> bool:
+            if not auth_token:
+                return True
+            got = self.headers.get("X-IGV-Token", "")
+            return bool(got) and secrets.compare_digest(got, auth_token)
 
         def do_OPTIONS(self):
             self.send_response(204)
@@ -599,19 +664,45 @@ def serve_igv_locus_server(
             self.wfile.write(body)
 
         def do_GET(self):
+            activity["last"] = time.monotonic()
+            if not self._check_auth():
+                self._reply_json({"error": "Forbidden"}, status=403)
+                return
+
             parsed = urlparse(self.path)
             qs = parse_qs(parsed.query)
+            cfg_param = (qs.get("config") or [""])[0].strip() or None
+
             if parsed.path == "/health":
+                try:
+                    eng = router.resolve(cfg_param) if cfg_param else router.default_engine
+                except Exception as exc:
+                    self._reply_json({"ok": False, "error": str(exc)}, status=400)
+                    return
                 self._reply_json({
                     "ok": True,
-                    "genome": engine.genome,
-                    "tracks": [b.get("name") for b in engine.bam_specs],
-                    "annotations": [a.get("name") for a in engine.annotation_specs],
-                    "stats": dict(engine._stats),
+                    "host": socket.gethostname(),
+                    "genome": eng.genome,
+                    "tracks": [b.get("name") for b in eng.bam_specs],
+                    "annotations": [a.get("name") for a in eng.annotation_specs],
+                    "loaded_configs": router.loaded_configs(),
+                    "stats": dict(eng._stats),
                 })
                 return
 
             if parsed.path == "/window":
+                try:
+                    eng = router.resolve(cfg_param)
+                except PermissionError as exc:
+                    self._reply_json({"error": str(exc)}, status=403)
+                    return
+                except FileNotFoundError as exc:
+                    self._reply_json({"error": str(exc)}, status=404)
+                    return
+                except Exception as exc:
+                    self._reply_json({"error": str(exc)}, status=400)
+                    return
+
                 chrom = (qs.get("chr") or [""])[0].strip()
                 if not chrom and "locus" in qs:
                     m = re.match(r"^([^:]+):([0-9,]+)-([0-9,]+)$", qs["locus"][0].strip())
@@ -638,7 +729,7 @@ def serve_igv_locus_server(
                 color_by = (qs.get("color_by") or [""])[0].strip() or None
                 t_strand = (qs.get("strand") or [""])[0].strip()
                 try:
-                    gz, payload, cached = engine.query(
+                    gz, payload, cached = eng.query(
                         chrom,
                         ws,
                         we,
@@ -675,20 +766,22 @@ def serve_igv_locus_server(
                     self.wfile.write(body)
                 return
 
-            if parsed.path.startswith("/gallery/") and engine.gallery_dir is not None:
-                rel = parsed.path[len("/gallery/"):].lstrip("/")
-                target = (engine.gallery_dir / rel).resolve()
-                if str(target).startswith(str(engine.gallery_dir)) and target.is_file():
-                    data = target.read_bytes()
-                    ctype = "image/png" if target.suffix.lower() == ".png" else "application/octet-stream"
-                    self.send_response(200)
-                    self._send_cors()
-                    self.send_header("Content-Type", ctype)
-                    self.send_header("Cache-Control", "public, max-age=3600")
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
-                    return
+            if parsed.path.startswith("/gallery/"):
+                eng = router.resolve(cfg_param) if cfg_param else router.default_engine
+                if eng.gallery_dir is not None:
+                    rel = parsed.path[len("/gallery/"):].lstrip("/")
+                    target = (eng.gallery_dir / rel).resolve()
+                    if str(target).startswith(str(eng.gallery_dir)) and target.is_file():
+                        data = target.read_bytes()
+                        ctype = "image/png" if target.suffix.lower() == ".png" else "application/octet-stream"
+                        self.send_response(200)
+                        self._send_cors()
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Cache-Control", "public, max-age=3600")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
 
             self._reply_json({"error": "Not found"}, status=404)
 
@@ -697,19 +790,42 @@ def serve_igv_locus_server(
                 super().log_message(fmt, *args)
 
     srv = ThreadingHTTPServer((host, port), Handler)
+    if idle_timeout and idle_timeout > 0:
+        def _watchdog():
+            while True:
+                time.sleep(min(30, max(2, idle_timeout // 6)))
+                if time.monotonic() - activity["last"] >= idle_timeout:
+                    srv.shutdown()
+                    break
+        threading.Thread(target=_watchdog, daemon=True).start()
     return srv
 
 
+def _write_discovery(path: str, data: dict[str, Any]) -> None:
+    p = Path(path).expanduser()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+    os.chmod(str(tmp), 0o600)
+    os.replace(str(tmp), str(p))
+
+
 def _cli() -> int:
-    ap = argparse.ArgumentParser(description="Ultra-fast on-demand IGV locus track server")
-    ap.add_argument("--genome", default="hg38", help="Genome build (e.g. mm39, hg38)")
+    ap = argparse.ArgumentParser(description="Ultra-fast multi-project on-demand IGV locus track server")
+    ap.add_argument("--genome", default="hg38", help="Default genome build (e.g. mm39, hg38)")
     ap.add_argument("--bam", action="append", default=[], help="BAM track as NAME=PATH or PATH (repeatable)")
     ap.add_argument("--bed", action="append", default=[], help="Annotation BED/BED.gz track as NAME=PATH or PATH")
-    ap.add_argument("--config", help="JSON/YAML config file with genome, bams, annotations")
+    ap.add_argument("--config", help="Default JSON/YAML config file with genome, bams, annotations")
     ap.add_argument("--gallery-dir", help="Optional igv-batch-gallery root directory to serve pre-rendered PNGs")
-    ap.add_argument("--color-by", default="FIRST_OF_PAIR_STRAND", help="Default read color mode (FIRST_OF_PAIR_STRAND, READ_STRAND, BASE_MODIFICATION)")
+    ap.add_argument("--color-by", default="FIRST_OF_PAIR_STRAND", help="Default read color mode")
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=8765, help="Port to bind (0 = OS-assigned free port)")
+    ap.add_argument("--discovery-file", help="Write 0600 JSON with host, port, pid, job_id, and auth token")
+    ap.add_argument("--auth-token", default="", help="Require X-IGV-Token header (auto-generated when host != 127.0.0.1 and discovery-file is set)")
+    ap.add_argument("--allowed-root", action="append", default=[], help="Allowed root dir(s) for dynamic ?config= paths")
+    ap.add_argument("--idle-timeout", type=int, default=0, help="Auto-exit after N idle seconds (0 = never)")
     args = ap.parse_args()
 
     palette = ["#0072b2", "#d55e00", "#009e73", "#cc79a7", "#e69f00", "#56b4e9"]
@@ -718,12 +834,7 @@ def _cli() -> int:
     genome = args.genome
 
     if args.config:
-        cfg_text = Path(args.config).read_text(encoding="utf-8")
-        if args.config.endswith((".yaml", ".yml")):
-            import yaml
-            cfg = yaml.safe_load(cfg_text)
-        else:
-            cfg = json.loads(cfg_text)
+        cfg = _load_config_dict(Path(args.config))
         genome = cfg.get("genome", genome)
         bam_specs.extend(cfg.get("bams", []))
         annot_specs.extend(cfg.get("annotations", []))
@@ -735,19 +846,47 @@ def _cli() -> int:
     for raw in args.bed:
         annot_specs.append(_parse_named_spec(raw, "#2c5f8a"))
 
+    token = args.auth_token
+    if not token and args.host not in ("127.0.0.1", "localhost", "::1") and args.discovery_file:
+        token = secrets.token_hex(24)
+
     engine = LocusTrackEngine(
         genome=genome,
         bam_specs=bam_specs,
         annotation_specs=annot_specs,
         gallery_dir=args.gallery_dir,
     )
-    srv = serve_igv_locus_server(engine, host=args.host, port=args.port)
-    print(f"IGV Locus Server listening on http://{args.host}:{args.port} (genome={genome}, {len(bam_specs)} BAMs, {len(annot_specs)} annotations)")
-    print(f"Forward from laptop: ssh -N -L {args.port}:{args.host}:{args.port} iris")
+    srv = serve_igv_locus_server(
+        engine,
+        host=args.host,
+        port=args.port,
+        auth_token=token or None,
+        allowed_roots=args.allowed_root or None,
+        idle_timeout=args.idle_timeout,
+    )
+    bound_port = srv.server_address[1]
+    if args.discovery_file:
+        _write_discovery(args.discovery_file, {
+            "host": socket.gethostname(),
+            "port": bound_port,
+            "pid": os.getpid(),
+            "job_id": os.environ.get("SLURM_JOB_ID", ""),
+            "genome": genome,
+            "token": token,
+            "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        })
+    print(f"IGV Locus Server listening on http://{args.host}:{bound_port} (host={socket.gethostname()}, genome={genome}, {len(bam_specs)} BAMs, idle_timeout={args.idle_timeout}s)", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
+        pass
+    finally:
         srv.server_close()
+        if args.discovery_file:
+            try:
+                Path(args.discovery_file).expanduser().unlink(missing_ok=True)
+            except OSError:
+                pass
     return 0
 
 

@@ -492,3 +492,68 @@ def test_click_a_dot_igv_bridge_and_server(tmp_path):
     assert "\nnew\n" not in btxt
     assert btxt.count("load /tmp/t0.bam") == 1
     assert "goto chr11:100-500" in btxt and "setDataRange 0,120" in btxt and "snapshot u1.png" in btxt
+
+
+def test_igv_multi_project_router_and_auth_token(tmp_path):
+    """Verify multi-project ?config= routing and X-IGV-Token 403 enforcement."""
+    import importlib.util
+    import threading
+    import urllib.error
+    import urllib.request
+    from pathlib import Path
+
+    srv_path = Path(_HERE) / "igv_locus_server.py"
+    spec_s = importlib.util.spec_from_file_location("_test_igv_srv_auth", srv_path)
+    igv_srv = importlib.util.module_from_spec(spec_s)
+    spec_s.loader.exec_module(igv_srv)
+
+    bed_a = tmp_path / "proj_a.bed"
+    bed_a.write_text("#chrom\tstart\tend\tname\nchr11\t1000\t2000\tLocusA\n", encoding="utf-8")
+    cfg_a = tmp_path / "proj_a.json"
+    cfg_a.write_text(json.dumps({"genome": "mm39", "bams": [], "annotations": [{"name": "A", "path": str(bed_a)}]}), encoding="utf-8")
+
+    bed_b = tmp_path / "proj_b.bed"
+    bed_b.write_text("#chrom\tstart\tend\tname\nchr7\t5000\t6000\tLocusB\n", encoding="utf-8")
+    cfg_b = tmp_path / "proj_b.json"
+    cfg_b.write_text(json.dumps({"genome": "hg38", "bams": [], "annotations": [{"name": "B", "path": str(bed_b)}]}), encoding="utf-8")
+
+    eng = igv_srv.LocusTrackEngine(genome="mm39")
+    token = "secret_test_token_123"
+    srv = igv_srv.serve_igv_locus_server(
+        eng,
+        host="127.0.0.1",
+        port=0,
+        auth_token=token,
+        allowed_roots=[str(tmp_path)],
+    )
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        # Missing token must 403
+        with pytest.raises(urllib.error.HTTPError) as ei:
+            opener.open(f"http://127.0.0.1:{port}/health", timeout=3)
+        assert ei.value.code == 403
+
+        # Valid token routes Project A and Project B through the SAME server
+        req_a = urllib.request.Request(
+            f"http://127.0.0.1:{port}/window?chr=chr11&start=500&end=2500&config={cfg_a}",
+            headers={"X-IGV-Token": token},
+        )
+        with opener.open(req_a, timeout=3) as r:
+            wa = json.loads(r.read().decode("utf-8"))
+        assert wa["genome"] == "mm39"
+        assert wa["annotations"][0]["features"][0]["name"] == "LocusA"
+
+        req_b = urllib.request.Request(
+            f"http://127.0.0.1:{port}/window?chr=chr7&start=4500&end=6500&config={cfg_b}",
+            headers={"X-IGV-Token": token},
+        )
+        with opener.open(req_b, timeout=3) as r:
+            wb = json.loads(r.read().decode("utf-8"))
+        assert wb["genome"] == "hg38"
+        assert wb["annotations"][0]["features"][0]["name"] == "LocusB"
+    finally:
+        srv.shutdown()
+        srv.server_close()

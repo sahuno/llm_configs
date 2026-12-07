@@ -257,27 +257,25 @@ save_figure(
         "manifest": "igv_gallery/master_gallery_manifest.tsv",  # 0 ms PNGs + 2/6-rep toggle
         "reports": {"LTR/ERVK": "../../igv_reports/mm39_ervk_igv_report.html"},
         "embedded_tracks": mini_tracks,  # optional offline Canvas tracks for top hits
-        "server_url": "http://127.0.0.1:8765",  # live <20 ms streaming via SSH tunnel
+        "config_path": "/data1/greenbab/projects/.../igv_tracks.json",  # multi-project iris config
+        "server_url": "http://127.0.0.1:8765",  # local auto-wake proxy
     },
 )
 ```
 
-Start the zero-dependency live locus server on `iris` (runs in `<20 ms/locus`
-using thread-local warm `pysam` handles, single-pass difference-array coverage,
-Sashimi splice junctions, MAPQ=0 opacity, ONT 5mC/5hmC base mods, and pre-gzipped
-LRU cache):
+**Automated HPC session & dynamic tunnel (agent-run — never ask the user to type SSH commands):**
+Because `iris` compute nodes and ports are dynamic, **the AI agent** writes `<run>/igv_tracks.json` (listing `genome`, `bams`, `annotations`) and runs one command before handing the user the interactive HTML:
 
 ```bash
-# On iris (compute or interactive session):
-python3 science-skills/lab-figure-format/igv_locus_server.py \
+python3 science-skills/lab-figure-format/igv_session.py up \
   --genome mm39 \
-  --bam "DMSO=/path/to/ctrl.bam" --bam "Treatment=/path/to/trt.bam" \
-  --bed "TEs=/path/to/retroem.bed.gz" --bed "Genes=/path/to/gencode.bed.gz" \
-  --port 8765
-
-# On your Mac (one tunnel covers every interactive HTML you open):
-ssh -N -L 8765:127.0.0.1:8765 iris
+  --config /data1/greenbab/projects/.../igv_tracks.json
 ```
+
+`igv_session.py` automatically:
+1. Launches (or reuses) ONE lightweight `cpushort` worker on `iris` (`2 CPU, 8 GB`, `--idle-timeout 1800` auto-shutdown, OS-assigned free port, `0600` bearer token rejecting other cluster users).
+2. Attaches a dynamic local forward onto the existing passwordless `iris` shared SSH connection (`ssh -O forward -L ...`) — no fixed port, no password prompts, auto-heals after Mac sleep.
+3. Starts the tiny local Mac proxy on `http://127.0.0.1:8765` that injects the auth token, routes multiple projects simultaneously through the same worker via `?config=...`, and supports 1-click **"Connect / Wake iris"** straight from the browser (or install permanently at Mac login with `igv_session.py install`).
 
 Capabilities built into every genomic interactive HTML:
 - **Click any dot** → click **Inspect IGV** (once open, clicking subsequent dots flips the IGV drawer live in `<20 ms`).

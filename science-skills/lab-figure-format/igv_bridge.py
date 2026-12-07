@@ -347,10 +347,11 @@ def build_igv_payload(
         "genome": genome,
         "flank": flank,
         "server_url": server_url,
-        "auto_probe": bool(cfg.get("auto_probe", bool(cfg.get("server_url")))),
+        "config_path": str(cfg.get("config_path") or ""),
+        "auto_probe": bool(cfg.get("auto_probe", bool(cfg.get("server_url") or cfg.get("config_path")))),
         "desktop_port": desktop_port,
         "tracks_label": str(cfg.get("tracks_label") or ""),
-        "ssh_hint": str(cfg.get("ssh_hint") or "ssh -N -L 8765:127.0.0.1:8765 iris"),
+        "ssh_hint": str(cfg.get("ssh_hint") or "python3 ~/projects/llm_configs/science-skills/lab-figure-format/igv_session.py up"),
         "igver_template": str(
             cfg.get("igver_template")
             or f"apptainer exec --bind /data1/greenbab /data1/greenbab/software/images/igver_latest.sif igver -i <BAMs> -r {{region}} -o IGV_{genome}_check -g {genome} --no-singularity -d collapse -p 300 --dpi 300"
@@ -632,11 +633,11 @@ IGV_DRAWER_HTML = r"""
           <label for="igv-server-input" style="display:block;margin-top:6px;font-weight:600;font-size:11px">Server URL</label>
           <input id="igv-server-input" type="text" value="http://127.0.0.1:8765">
           <div style="display:flex;gap:6px;margin-bottom:6px">
-            <button class="btn primary" id="igv-server-connect" style="font-size:11px;padding:3px 8px">Connect &amp; Test</button>
+            <button class="btn primary" id="igv-server-connect" style="font-size:11px;padding:3px 8px">Connect / Wake iris</button>
             <button class="btn" id="igv-server-close" style="font-size:11px;padding:3px 8px">Close</button>
           </div>
-          <div style="font-size:11px;color:var(--text-muted)">Run tunnel on Mac:</div>
-          <code class="igv-code" id="igv-ssh-hint">ssh -N -L 8765:127.0.0.1:8765 iris</code>
+          <div style="font-size:11px;color:var(--text-muted)">Agent one-command launcher (dynamic iris compute node + tunnel):</div>
+          <code class="igv-code" id="igv-ssh-hint">python3 ~/projects/llm_configs/science-skills/lab-figure-format/igv_session.py up</code>
         </div>
       </section>
 """
@@ -651,7 +652,9 @@ IGV_DRAWER_JS = r"""
     displayMode: "squish",
     colorMode: "FIRST_OF_PAIR_STRAND",
     serverUrl: (IGV_CFG && IGV_CFG.server_url) || "http://127.0.0.1:8765",
+    configPath: (IGV_CFG && IGV_CFG.config_path) || "",
     serverLive: false,
+    proxySleeping: false,
     serverInfo: null,
     snapshots: {},
     embedded: {},
@@ -806,23 +809,36 @@ IGV_DRAWER_JS = r"""
     }
   }
 
-  async function probeIgvServer(silent = false) {
+  async function probeIgvServer(silent = false, wakeIfSleeping = false) {
     if (!igvState.enabled) return false;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 900);
+    const timer = setTimeout(() => ctrl.abort(), wakeIfSleeping ? 45000 : 1200);
     try {
       const t0 = performance.now();
-      const resp = await fetch(`${igvState.serverUrl}/health`, { signal: ctrl.signal });
+      const cfgQ = igvState.configPath ? `?config=${encodeURIComponent(igvState.configPath)}&genome=${encodeURIComponent(IGV_CFG.genome || "mm39")}` : `?genome=${encodeURIComponent(IGV_CFG.genome || "mm39")}`;
+      const endpoint = wakeIfSleeping ? `${igvState.serverUrl}/ensure${cfgQ}` : `${igvState.serverUrl}/health${cfgQ}`;
+      if (wakeIfSleeping && igvStatusText) igvStatusText.textContent = "Waking iris worker…";
+      const resp = await fetch(endpoint, { signal: ctrl.signal });
       clearTimeout(timer);
       if (resp.ok) {
         const info = await resp.json();
-        igvState.serverLive = true;
         igvState.serverInfo = info;
+        if (info.proxy && info.state === "sleeping") {
+          igvState.serverLive = false;
+          igvState.proxySleeping = true;
+          if (igvStatusDot) igvStatusDot.className = "igv-status-dot cached";
+          if (igvStatusText) igvStatusText.textContent = "iris proxy asleep (click to wake)";
+          if (!silent && !wakeIfSleeping) return probeIgvServer(false, true);
+          return false;
+        }
+        igvState.serverLive = true;
+        igvState.proxySleeping = false;
         const dt = Math.round(performance.now() - t0);
         if (igvStatusDot) { igvStatusDot.className = "igv-status-dot live"; }
         if (igvStatusText) {
           const nt = (info.tracks || []).length;
-          igvStatusText.textContent = `Live IGV (${nt} BAM${nt === 1 ? "" : "s"}, ${dt} ms)`;
+          const nodeTag = info.node ? ` · ${String(info.node).split(".")[0]}` : "";
+          igvStatusText.textContent = `Live IGV${nodeTag} (${nt || "multi"} tracks, ${dt} ms)`;
         }
         if (!silent) showToast(`Connected to IGV Locus Server (${dt} ms)`);
         if (igvState.open && igvState.activeLocus) loadActiveIgvLocus(false);
@@ -832,18 +848,20 @@ IGV_DRAWER_JS = r"""
       clearTimeout(timer);
     }
     igvState.serverLive = false;
+    igvState.proxySleeping = false;
     updateOfflineStatusPill();
-    if (!silent) showToast("IGV Locus Server unreachable — check SSH tunnel");
+    if (!silent) showToast("IGV Locus Server unreachable — agent can run igv_session.py up");
     return false;
   }
 
   async function fetchLiveWindow(loc, win) {
-    const cacheKey = `${igvState.serverUrl}|${win.chr}:${win.ws}-${win.we}|${igvState.colorMode}`;
+    const cacheKey = `${igvState.serverUrl}|${igvState.configPath}|${win.chr}:${win.ws}-${win.we}|${igvState.colorMode}`;
     if (igvState.cache.has(cacheKey)) {
       igvState.lastLatencyMs = 0.2;
       return igvState.cache.get(cacheKey);
     }
-    const url = `${igvState.serverUrl}/window?chr=${encodeURIComponent(win.chr)}&start=${win.ws}&end=${win.we}&ts=${loc.start}&te=${loc.end}&strand=${encodeURIComponent(loc.strand || "")}&color_by=${encodeURIComponent(igvState.colorMode)}`;
+    const cfgParam = igvState.configPath ? `&config=${encodeURIComponent(igvState.configPath)}` : "";
+    const url = `${igvState.serverUrl}/window?chr=${encodeURIComponent(win.chr)}&start=${win.ws}&end=${win.we}&ts=${loc.start}&te=${loc.end}&strand=${encodeURIComponent(loc.strand || "")}&color_by=${encodeURIComponent(igvState.colorMode)}${cfgParam}`;
     const t0 = performance.now();
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -1427,7 +1445,7 @@ IGV_DRAWER_JS = r"""
     document.getElementById("igv-server-connect").addEventListener("click", () => {
       igvState.serverUrl = (igvServerInput.value || "http://127.0.0.1:8765").trim().replace(/\/+$/, "");
       igvServerPop.classList.remove("open");
-      probeIgvServer(false);
+      probeIgvServer(false, true);
     });
     document.getElementById("igv-btn-desktop").addEventListener("click", () => {
       const w = igvState.viewWindow;
