@@ -282,10 +282,11 @@ process TOOL_SUBTOOL {
     stub:
     def prefix = task.ext.prefix ?: "${meta.id}"
     """
-    mkdir -p figures/png figures/pdf figures/svg
+    mkdir -p figures/png figures/pdf figures/svg figures/html
     touch figures/png/${prefix}_output.png
     touch figures/pdf/${prefix}_output.pdf
     touch figures/svg/${prefix}_output.svg
+    touch figures/html/${prefix}_output.html
     touch ${prefix}_combined.tsv
 
     r_version=\$(Rscript -e "cat(as.character(getRversion()))" 2>/dev/null || echo "4.0.0")

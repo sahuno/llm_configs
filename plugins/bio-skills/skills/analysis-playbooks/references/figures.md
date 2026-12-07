@@ -1,9 +1,9 @@
 # Manuscript figures: sizes, scaling and assembly
 
-Moved from CLAUDE.md §7 and §9 on 2026-09-30. The everyday rules (three formats, fonts, fixed y-axes) stay in CLAUDE.md §7.
+Moved from CLAUDE.md §7 and §9 on 2026-09-30. The everyday rules (four formats: PNG, PDF, SVG, interactive HTML; fonts; fixed y-axes) stay in CLAUDE.md §7.
 
 ### Two Figure Locations
-- **`results/{run}/figures/{png,pdf,svg}/`** — individual analysis figures generated per run. This is where scripts save figures during analysis.
+- **`results/{run}/figures/{png,pdf,svg,html}/`** — individual analysis figures generated per run. This is where scripts save figures during analysis. Every figure must include an interactive, offline HTML companion alongside PNG, PDF, and SVG (zoom, pan, box-zoom, clickable dots/bars/cells with metadata, zero DOM-per-dot memory bloat). Use `lab-figure-format`'s `save_figure()` in Python or `save_figure_4fmt()` (`lab_figure_format.R`) in R.
 - **`docs/manuscript/figures/`** — final multi-panel publication figures assembled from individual figures (created when preparing a manuscript, not during analysis). Draft the composite with the `figure-composer` Claude Science skill, then run it through `print-plate-assembly` — that pass re-renders each panel in the house style, lays it out on the sheet, and emits the manifest and legend. Point it here with `plate_paths(slug, letters, root="docs/manuscript/figures")`; its default root is a bare `plates/`. Illustrator remains the manual fallback. Nothing else writes here — analysis figures go to the per-run location above.
 
 ### ggplot2 Font Size Scaling Reference
@@ -27,7 +27,7 @@ The `theme()` element sizes are multiplied from `base_size`:
 - Apply these only when the user explicitly requests publication-quality or Nature-format figures.
 
 ### Philosophy of research publication with figures (stream of thought)
-- Generate 3 figure formats (.png, .pdf, .svg) per figure. rasterize the .pdf  with `RASTERISE_DPI` of 50dpi and  png_dpi=70 (local machine)
+- Generate 4 figure formats (`.png`, `.pdf`, `.svg`, and standalone interactive `.html`) per figure. Rasterize dense point layers in `.pdf`/`.svg` (e.g. `rasterize_dense(ax)` in `lab-figure-format`) so vector files stay lean while the companion `.html` keeps every point clickable on an HTML5 Canvas with O(1) spatial hit-testing and smooth zoom/pan.
 - keep a figure index per script. Helps track down where each figure came from per script (Host and local machine)
 - download figures onto OneDrive research/institutional folder (local machine)
 - place figures (.pdf) on illustrator artboard and save accordingly as Figure 1, 2, .... # or Supplementary Figure 1, 2,...,n (local machine)

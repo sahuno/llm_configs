@@ -38,6 +38,13 @@ with tempfile.TemporaryDirectory() as d:
     check("check fails on an unindexed figure", r.returncode == 1)
     check("names the unindexed figure", "heatmap.pdf" in r.stdout)
 
+    (run_dir / "figures" / "html").mkdir(parents=True)
+    html_fig = run_dir / "figures" / "html" / "volcano.html"; html_fig.write_text("<html></html>")
+    r = run("--check", run_dir)
+    check("check flags an unindexed interactive HTML figure", r.returncode == 1 and "volcano.html" in r.stdout)
+    r = run("--figure", html_fig, "--script", script, "--inputs", "a.tsv")
+    check("records an interactive HTML figure", r.returncode == 0)
+
     r = run("--figure", d / "nope.pdf"); check("missing figure errors", r.returncode == 1)
     r = run(); check("no args is a usage error", r.returncode == 2)
 

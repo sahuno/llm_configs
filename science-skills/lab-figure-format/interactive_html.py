@@ -1,0 +1,3406 @@
+"""Self-contained, memory-safe interactive HTML scientific figure compiler.
+
+Converts any Matplotlib Figure (single-panel or multi-panel GridSpec, scatter,
+volcano, MA, UMAP, line, bar, polygon/violin/ribbon, heatmap/imshow, colorbars,
+log scales, shared axes, annotations) into a single offline, zero-CDN HTML5
+Canvas + Uniform Spatial Grid viewer.
+
+Design invariants:
+  - Zero DOM nodes per point: all data render on HiDPI HTML5 Canvas.
+  - TypedArray binary packing (Float32Array + palette Uint16Array + optional
+    raw-deflate base64) keeps 100,000-point figures compact on disk and low-RAM
+    in the browser.
+  - O(1) flat CSR uniform spatial grid enables sub-millisecond dot clicking and
+    hover inspection even at 100,000+ points.
+  - Progressive LOD keeps pan/zoom at 60 fps during drag/wheel and snaps to
+    100% full fidelity on settle.
+  - Zero external CDN dependencies; works offline on Mac, HPC, or email.
+"""
+from __future__ import annotations
+
+import base64
+import datetime as _dt
+import html as _html
+import json
+import math
+import os
+import re
+import struct
+import sys
+import zlib
+from typing import Any
+
+import numpy as np
+
+__all__ = [
+    "attach_point_data",
+    "extract_figure_scene",
+    "render_scene_html",
+    "export_interactive_html",
+    "verify_interactive_html",
+]
+
+# Compress binary buffers with raw deflate above this point count.
+DEFAULT_COMPRESS_THRESHOLD = 8_000
+DEFAULT_LOD_THRESHOLD = 25_000
+
+
+# ---------------------------------------------------------------------------
+# Public metadata attachment helper
+# ---------------------------------------------------------------------------
+
+def attach_point_data(artist, data, id_col=None, label_col=None):
+    """Attach per-point metadata to a Matplotlib artist for interactive HTML.
+
+    Parameters
+    ----------
+    artist : matplotlib Artist (PathCollection, Line2D, BarContainer, AxesImage, etc.)
+        Artist returned by ``ax.scatter``, ``ax.plot``, ``ax.bar``, ``ax.imshow``.
+    data : pandas.DataFrame or dict[str, Sequence]
+        Tabular metadata aligned with the points/bars/rows of ``artist``.
+    id_col : str, optional
+        Column to display first in the inspector header.
+    label_col : str, optional
+        Column used as the primary hover/search label (defaults to ``id_col``
+        or the first string column).
+
+    Returns
+    -------
+    artist
+        The same artist (for chaining).
+    """
+    payload = {
+        "data": data,
+        "id_col": id_col,
+        "label_col": label_col or id_col,
+    }
+    # BarContainer is a tuple subclass; attach to container or first patch
+    try:
+        setattr(artist, "_lab_interactive_meta", payload)
+    except Exception:
+        pass
+    if hasattr(artist, "patches") and getattr(artist, "patches", None):
+        try:
+            setattr(artist.patches[0], "_lab_interactive_container_meta", payload)
+        except Exception:
+            pass
+    return artist
+
+
+# ---------------------------------------------------------------------------
+# Helpers: colors, mathtext -> Unicode, binary packing
+# ---------------------------------------------------------------------------
+
+_SUP_MAP = str.maketrans("0123456789+-=()n", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ")
+_SUB_MAP = str.maketrans("0123456789+-=()aeoxhklmnpst", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₕₖₗₘₙₚₛₜ")
+_GREEK = {
+    r"\alpha": "α", r"\beta": "β", r"\gamma": "γ", r"\delta": "δ",
+    r"\epsilon": "ε", r"\varepsilon": "ε", r"\zeta": "ζ", r"\eta": "η",
+    r"\theta": "θ", r"\kappa": "κ", r"\lambda": "λ", r"\mu": "μ",
+    r"\nu": "ν", r"\xi": "ξ", r"\pi": "π", r"\rho": "ρ", r"\sigma": "σ",
+    r"\tau": "τ", r"\phi": "φ", r"\chi": "χ", r"\psi": "ψ", r"\omega": "ω",
+    r"\Delta": "Δ", r"\Gamma": "Γ", r"\Lambda": "Λ", r"\Sigma": "Σ",
+    r"\Omega": "Ω", r"\times": "×", r"\pm": "±", r"\leq": "≤", r"\le": "≤",
+    r"\geq": "≥", r"\ge": "≥", r"\neq": "≠", r"\approx": "≈", r"\infty": "∞",
+    r"\cdot": "·", r"\rightarrow": "→", r"\leftarrow": "←",
+}
+
+
+def _mathtext_to_unicode(text: str) -> str:
+    """Convert common Matplotlib $...$ mathtext labels into readable Unicode."""
+    if not text or "$" not in text:
+        return text or ""
+
+    def _conv(match):
+        s = match.group(1)
+        # Strip font wrappers like \mathrm{...}, \text{...}, \mathit{...}, \mathbf{...}
+        for _ in range(3):
+            s = re.sub(r"\\(?:mathrm|text|mathit|mathbf|mathsf|rm|it|bf)\{([^{}]*)\}", r"\1", s)
+        # Strip standard LaTeX math operator backslashes (\log, \ln, \exp, \left, \right, etc.)
+        s = re.sub(r"\\(?:left|right)(?![A-Za-z])", "", s)
+        s = re.sub(r"\\(log|ln|exp|sin|cos|tan|min|max|lim|det|Pr|arg|sup|inf)(?![A-Za-z])", r"\1", s)
+        for cmd, ch in _GREEK.items():
+            s = s.replace(cmd, ch)
+        # Subscripts _{...} and _x
+        s = re.sub(r"_\{([^{}]+)\}", lambda m: m.group(1).translate(_SUB_MAP), s)
+        s = re.sub(r"_([0-9a-zA-Z])", lambda m: m.group(1).translate(_SUB_MAP), s)
+        # Superscripts ^{...} and ^x
+        s = re.sub(r"\^\{([^{}]+)\}", lambda m: m.group(1).translate(_SUP_MAP), s)
+        s = re.sub(r"\^([0-9+\-n])", lambda m: m.group(1).translate(_SUP_MAP), s)
+        s = s.replace("{", "").replace("}", "").replace(r"\,", " ").replace(r"\ ", " ")
+        s = s.replace("-", "−")
+        return s.strip()
+
+    out = re.sub(r"\$([^$]+)\$", _conv, text)
+    return out
+
+
+def _rgba_to_hex(rgba) -> tuple[str, float]:
+    """Convert matplotlib RGBA tuple to (#rrggbb, alpha)."""
+    try:
+        r, g, b = float(rgba[0]), float(rgba[1]), float(rgba[2])
+        a = float(rgba[3]) if len(rgba) > 3 else 1.0
+    except Exception:
+        return ("#334155", 1.0)
+    r = max(0, min(255, int(round(r * 255))))
+    g = max(0, min(255, int(round(g * 255))))
+    b = max(0, min(255, int(round(b * 255))))
+    return (f"#{r:02x}{g:02x}{b:02x}", max(0.0, min(1.0, a)))
+
+
+def _color_to_hex(color, fallback="#0072b2") -> tuple[str, float]:
+    """Convert any matplotlib color spec to (#rrggbb, alpha)."""
+    from matplotlib.colors import to_rgba
+    try:
+        return _rgba_to_hex(to_rgba(color))
+    except Exception:
+        return (fallback, 1.0)
+
+
+def _raw_deflate(raw: bytes) -> bytes:
+    """Raw DEFLATE stream (matches browser DecompressionStream('deflate-raw'))."""
+    comp = zlib.compressobj(level=6, method=zlib.DEFLATED, wbits=-15)
+    return comp.compress(raw) + comp.flush()
+
+
+def _pack_bytes(raw: bytes, compress: bool) -> dict[str, Any]:
+    if compress and len(raw) > 512:
+        data = _raw_deflate(raw)
+        if len(data) < len(raw) * 0.92:
+            return {"b64": base64.b64encode(data).decode("ascii"), "enc": "deflate-raw"}
+    return {"b64": base64.b64encode(raw).decode("ascii"), "enc": "raw"}
+
+
+def _pack_float32(arr: np.ndarray, compress: bool) -> dict[str, Any]:
+    f32 = np.ascontiguousarray(arr, dtype="<f4")
+    p = _pack_bytes(f32.tobytes(), compress=compress)
+    p["dtype"] = "f32"
+    p["n"] = int(f32.size)
+    return p
+
+
+def _pack_uint(arr: np.ndarray, compress: bool) -> dict[str, Any]:
+    mx = int(arr.max()) if arr.size else 0
+    if mx <= 255:
+        u = np.ascontiguousarray(arr, dtype="<u1")
+        dt = "u8"
+    elif mx <= 65535:
+        u = np.ascontiguousarray(arr, dtype="<u2")
+        dt = "u16"
+    else:
+        u = np.ascontiguousarray(arr, dtype="<u4")
+        dt = "u32"
+    p = _pack_bytes(u.tobytes(), compress=compress)
+    p["dtype"] = dt
+    p["n"] = int(u.size)
+    return p
+
+
+def _normalize_metadata(meta_obj, expected_len: int) -> tuple[dict[str, list[Any]], str | None]:
+    """Coerce DataFrame / dict-of-sequences into {col: list} of length expected_len."""
+    if meta_obj is None or expected_len <= 0:
+        return {}, None
+    label_col = None
+    raw = meta_obj
+    if isinstance(meta_obj, dict) and "data" in meta_obj and (
+        "id_col" in meta_obj or "label_col" in meta_obj
+    ):
+        label_col = meta_obj.get("label_col") or meta_obj.get("id_col")
+        raw = meta_obj["data"]
+
+    cols: dict[str, list[Any]] = {}
+    if hasattr(raw, "columns") and hasattr(raw, "__getitem__"):
+        # pandas DataFrame-like
+        for c in list(raw.columns):
+            vals = raw[c].tolist()
+            if len(vals) == expected_len:
+                cols[str(c)] = vals
+    elif isinstance(raw, dict):
+        for k, v in raw.items():
+            if hasattr(v, "tolist"):
+                vals = v.tolist()
+            elif isinstance(v, (list, tuple)):
+                vals = list(v)
+            else:
+                continue
+            if len(vals) == expected_len:
+                cols[str(k)] = vals
+
+    if label_col is not None and str(label_col) not in cols:
+        label_col = None
+    return cols, (str(label_col) if label_col else None)
+
+
+def _pack_columnar_meta(
+    cols: dict[str, list[Any]],
+    valid_mask: np.ndarray | None,
+    compress: bool,
+) -> dict[str, Any]:
+    """Pack columnar metadata compactly (numeric Float32, dict-encoded cats, or UTF-8 lines)."""
+    if not cols:
+        return {}
+    packed: dict[str, Any] = {}
+    for name, vals in cols.items():
+        if valid_mask is not None:
+            vals = [v for v, keep in zip(vals, valid_mask) if keep]
+        n = len(vals)
+        if n == 0:
+            continue
+        # Detect numeric column
+        is_num = True
+        nums = []
+        for v in vals:
+            if v is None or (isinstance(v, float) and math.isnan(v)):
+                nums.append(float("nan"))
+            elif isinstance(v, (bool, np.bool_)):
+                is_num = False
+                break
+            elif isinstance(v, (int, float, np.integer, np.floating)):
+                nums.append(float(v))
+            else:
+                is_num = False
+                break
+        if is_num:
+            arr = np.array(nums, dtype=np.float32)
+            # Check if integer-like for nicer formatting
+            finite = arr[np.isfinite(arr)]
+            is_int = bool(finite.size > 0 and np.all(finite == np.floor(finite)) and np.max(np.abs(finite)) < 1e7)
+            entry = _pack_float32(arr, compress=compress)
+            entry["kind"] = "int" if is_int else "num"
+            packed[name] = entry
+            continue
+
+        # String column: clean newlines/tabs
+        strs = ["" if (v is None or (isinstance(v, float) and math.isnan(v))) else str(v).replace("\n", " ").replace("\r", " ") for v in vals]
+        uniq = list(dict.fromkeys(strs))
+        if len(uniq) <= max(64, int(n * 0.35)) and len(uniq) <= 65534:
+            lookup = {s: i for i, s in enumerate(uniq)}
+            idxs = np.array([lookup[s] for s in strs], dtype=np.uint32)
+            entry = _pack_uint(idxs, compress=compress)
+            entry["kind"] = "cat"
+            entry["dict"] = uniq
+            packed[name] = entry
+        else:
+            raw_utf8 = "\n".join(strs).encode("utf-8")
+            entry = _pack_bytes(raw_utf8, compress=(compress or n >= 1500))
+            entry["kind"] = "str"
+            entry["n"] = n
+            packed[name] = entry
+    return packed
+
+
+def _guess_label_col(cols: dict[str, list[Any]], preferred: str | None) -> str | None:
+    if preferred and preferred in cols:
+        return preferred
+    priority = ("gene", "symbol", "locus", "locus_id", "id", "name", "label", "sample", "sample_id", "feature", "subfamily", "te")
+    lower_map = {k.lower(): k for k in cols}
+    for p in priority:
+        if p in lower_map:
+            return lower_map[p]
+    # Otherwise first string-like column
+    for k, vals in cols.items():
+        sample = next((v for v in vals[:20] if v is not None and str(v).strip() != ""), None)
+        if isinstance(sample, str):
+            return k
+    return next(iter(cols.keys()), None)
+
+
+def _normalize_linestyle(ls) -> str:
+    if ls in ("--", "dashed"):
+        return "dashed"
+    if ls in (":", "dotted"):
+        return "dotted"
+    if ls in ("-.", "dashdot"):
+        return "dashdot"
+    if ls in ("None", "none", "", " "):
+        return "none"
+    return "solid"
+
+
+def _is_colorbar_axes(ax) -> bool:
+    if getattr(ax, "_colorbar", None) is not None:
+        return True
+    if ax.get_label() == "<colorbar>":
+        return True
+    return False
+
+
+def _extract_colorbar_spec(ax) -> dict[str, Any] | None:
+    """Extract colormap ramp, label, and limits from a colorbar Axes."""
+    cb = getattr(ax, "_colorbar", None)
+    pos = ax.get_position()
+    bbox = [round(float(pos.x0), 4), round(float(pos.y0), 4), round(float(pos.width), 4), round(float(pos.height), 4)]
+    orient = "vertical" if pos.height >= pos.width else "horizontal"
+    label = _mathtext_to_unicode(ax.get_ylabel() if orient == "vertical" else ax.get_xlabel())
+    vmin, vmax = (0.0, 1.0)
+    ramp: list[str] = []
+    if cb is not None and getattr(cb, "cmap", None) is not None:
+        cmap = cb.cmap
+        norm = getattr(cb, "norm", None)
+        if norm is not None and norm.vmin is not None and norm.vmax is not None:
+            vmin, vmax = float(norm.vmin), float(norm.vmax)
+        steps = np.linspace(0.0, 1.0, 32)
+        ramp = [_rgba_to_hex(cmap(t))[0] for t in steps]
+    else:
+        lim = ax.get_ylim() if orient == "vertical" else ax.get_xlim()
+        vmin, vmax = float(lim[0]), float(lim[1])
+        ramp = ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"]
+    return {
+        "bbox": bbox,
+        "orientation": orient,
+        "label": label,
+        "vmin": vmin,
+        "vmax": vmax,
+        "ramp": ramp,
+    }
+
+
+def _extract_tick_labels(ax, axis: str) -> dict[str, Any] | None:
+    """Preserve explicit categorical tick labels (e.g. groups/genes) when non-numeric."""
+    ticks = ax.get_xticks() if axis == "x" else ax.get_yticks()
+    tlabels = [t.get_text().strip() for t in (ax.get_xticklabels() if axis == "x" else ax.get_yticklabels())]
+    if not ticks.size or len(tlabels) != len(ticks):
+        return None
+    non_empty = [s for s in tlabels if s]
+    if not non_empty:
+        return None
+    # Check whether labels are purely numeric (if so, let dynamic nice-ticks handle zoom)
+    num_re = re.compile(r"^[+\-−]?\d+(?:\.\d+)?(?:[eE][+\-−]?\d+)?%?$")
+    if all(num_re.match(s.replace(",", "")) for s in non_empty):
+        return None
+    # Also skip pure 10^k matplotlib log tick strings
+    if all("10" in s and "$" in s for s in non_empty):
+        return None
+    pairs = [(float(p), _mathtext_to_unicode(lbl)) for p, lbl in zip(ticks, tlabels) if lbl and math.isfinite(float(p))]
+    if not pairs:
+        return None
+    return {
+        "pos": [round(p, 6) for p, _ in pairs],
+        "labels": [lbl for _, lbl in pairs],
+    }
+
+
+def _resolve_artist_meta(artist, ax, data_arg):
+    """Find metadata attached via attach_point_data() or passed via save_figure(data=...)."""
+    if hasattr(artist, "_lab_interactive_meta"):
+        return getattr(artist, "_lab_interactive_meta")
+    if hasattr(artist, "_lab_interactive_container_meta"):
+        return getattr(artist, "_lab_interactive_container_meta")
+    if data_arg is None:
+        return None
+    if isinstance(data_arg, dict):
+        if artist in data_arg:
+            return data_arg[artist]
+        if ax in data_arg:
+            return data_arg[ax]
+        lbl = getattr(artist, "get_label", lambda: "")()
+        if lbl and lbl in data_arg:
+            return data_arg[lbl]
+        # Only treat dict as direct column mapping if values are sequences (not Axes/Artists)
+        if data_arg and all(isinstance(k, str) for k in data_arg.keys()):
+            first_v = next(iter(data_arg.values()))
+            if isinstance(first_v, (list, tuple, np.ndarray)) or hasattr(first_v, "tolist"):
+                return data_arg
+        return None
+    # DataFrame passed directly: applies if row count matches artist point count
+    return data_arg
+
+
+def _match_text_annotations_to_scatter(
+    texts: list[dict[str, Any]],
+    xs: np.ndarray,
+    ys: np.ndarray,
+    xlim: tuple[float, float],
+    ylim: tuple[float, float],
+) -> list[str] | None:
+    """Auto-link data-space ax.text/annotate labels to nearest scatter points."""
+    data_texts = [t for t in texts if t.get("coord") == "data" and t.get("text")]
+    if not data_texts or xs.size == 0:
+        return None
+    dx_span = abs(xlim[1] - xlim[0]) or 1.0
+    dy_span = abs(ylim[1] - ylim[0]) or 1.0
+    labels = [""] * int(xs.size)
+    matched = 0
+    for t in data_texts:
+        tx = t.get("target_x", t["x"])
+        ty = t.get("target_y", t["y"])
+        if not (math.isfinite(tx) and math.isfinite(ty)):
+            continue
+        nx = (xs - tx) / dx_span
+        ny = (ys - ty) / dy_span
+        d2 = nx * nx + ny * ny
+        idx = int(np.argmin(d2))
+        # Within 4.5% of panel diagonal
+        if float(d2[idx]) <= 0.045 * 0.045:
+            if not labels[idx]:
+                labels[idx] = t["text"]
+                matched += 1
+    return labels if matched > 0 else None
+
+
+# ---------------------------------------------------------------------------
+# Matplotlib Figure -> Portable Scene JSON
+# ---------------------------------------------------------------------------
+
+def extract_figure_scene(
+    fig,
+    *,
+    stem: str = "figure",
+    data=None,
+    title: str | None = None,
+    subtitle: str | None = None,
+    notes: str | None = None,
+    metadata: dict[str, Any] | None = None,
+    compress: str | bool = "auto",
+    compress_threshold: int = DEFAULT_COMPRESS_THRESHOLD,
+) -> dict[str, Any]:
+    """Extract a structured, compact, interactive scene dict from a Matplotlib Figure."""
+    from matplotlib.collections import PathCollection, PolyCollection, QuadMesh
+    from matplotlib.image import AxesImage
+    from matplotlib.patches import Rectangle
+    from matplotlib.text import Annotation
+
+    # Force a layout draw so tick labels, positions, and transformed colors are populated
+    try:
+        fig.canvas.draw()
+    except Exception:
+        pass
+
+    fig_w, fig_h = [float(v) for v in fig.get_size_inches()]
+    suptitle = ""
+    if getattr(fig, "_suptitle", None) is not None:
+        suptitle = _mathtext_to_unicode(fig._suptitle.get_text().strip())
+
+    # Identify shared axis groups
+    sharex_groups: dict[int, int] = {}
+    sharey_groups: dict[int, int] = {}
+    next_gx = 1
+    next_gy = 1
+    data_axes = [ax for ax in fig.axes if ax.get_visible() and not _is_colorbar_axes(ax)]
+    cbar_axes = [ax for ax in fig.axes if ax.get_visible() and _is_colorbar_axes(ax)]
+
+    for ax in data_axes:
+        if id(ax) not in sharex_groups:
+            try:
+                sibs = list(ax.get_shared_x_axes().get_siblings(ax))
+            except Exception:
+                sibs = [ax]
+            if len([s for s in sibs if s in data_axes]) > 1:
+                for s in sibs:
+                    sharex_groups[id(s)] = next_gx
+                next_gx += 1
+        if id(ax) not in sharey_groups:
+            try:
+                sibs = list(ax.get_shared_y_axes().get_siblings(ax))
+            except Exception:
+                sibs = [ax]
+            if len([s for s in sibs if s in data_axes]) > 1:
+                for s in sibs:
+                    sharey_groups[id(s)] = next_gy
+                next_gy += 1
+
+    panels: list[dict[str, Any]] = []
+    total_points = 0
+    total_dropped_nonfinite = 0
+    panel_letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+    for p_idx, ax in enumerate(data_axes):
+        pos = ax.get_position()
+        xlim = tuple(float(v) for v in ax.get_xlim())
+        ylim = tuple(float(v) for v in ax.get_ylim())
+        xscale = ax.get_xscale()
+        yscale = ax.get_yscale()
+        panel_title = _mathtext_to_unicode(ax.get_title().strip())
+        if not panel_title:
+            for loc in ("left", "right"):
+                t_loc = _mathtext_to_unicode(ax.get_title(loc=loc).strip())
+                if t_loc:
+                    panel_title = t_loc
+                    break
+        xlabel = _mathtext_to_unicode(ax.get_xlabel().strip())
+        ylabel = _mathtext_to_unicode(ax.get_ylabel().strip())
+
+        # Extract texts & annotations first so scatter auto-linking can use them
+        texts_out: list[dict[str, Any]] = []
+        for txt in ax.texts:
+            if not txt.get_visible():
+                continue
+            raw_s = txt.get_text().strip()
+            if not raw_s:
+                continue
+            tx, ty = txt.get_position()
+            try:
+                tx, ty = float(tx), float(ty)
+            except Exception:
+                continue
+            if not (math.isfinite(tx) and math.isfinite(ty)):
+                continue
+            tr = txt.get_transform()
+            coord = "axes" if tr == ax.transAxes else "data"
+            col_hex, col_a = _color_to_hex(txt.get_color(), "#1e293b")
+            item = {
+                "text": _mathtext_to_unicode(raw_s),
+                "x": tx,
+                "y": ty,
+                "coord": coord,
+                "size": float(txt.get_fontsize()),
+                "color": col_hex,
+                "alpha": round(col_a, 3),
+                "italic": str(txt.get_fontstyle()).lower() in ("italic", "oblique"),
+                "bold": str(txt.get_fontweight()).lower() in ("bold", "semibold", "heavy", "black", "700", "800"),
+                "ha": txt.get_ha(),
+                "va": txt.get_va(),
+            }
+            if isinstance(txt, Annotation):
+                try:
+                    ax_x, ax_y = txt.xy
+                    if math.isfinite(float(ax_x)) and math.isfinite(float(ax_y)):
+                        item["target_x"] = float(ax_x)
+                        item["target_y"] = float(ax_y)
+                except Exception:
+                    pass
+            texts_out.append(item)
+
+        layers: list[dict[str, Any]] = []
+        reflines: list[dict[str, Any]] = []
+        series_idx = 0
+
+        # 1. Heatmaps / AxesImage
+        for im in ax.images:
+            if not im.get_visible():
+                continue
+            arr = np.ma.filled(im.get_array(), np.nan)
+            if arr.ndim == 2:
+                rows, cols = int(arr.shape[0]), int(arr.shape[1])
+                ext = [float(v) for v in im.get_extent()]
+                vmin, vmax = im.get_clim()
+                vmin = float(vmin) if vmin is not None and math.isfinite(vmin) else float(np.nanmin(arr))
+                vmax = float(vmax) if vmax is not None and math.isfinite(vmax) else float(np.nanmax(arr))
+                if vmin == vmax:
+                    vmax = vmin + 1.0
+                cmap = im.get_cmap()
+                lut = [_rgba_to_hex(cmap(t))[0] for t in np.linspace(0.0, 1.0, 256)]
+                use_comp = (compress is True) or (compress == "auto" and rows * cols >= compress_threshold)
+                val_pack = _pack_float32(arr.astype(np.float32).ravel(), compress=use_comp)
+                layers.append({
+                    "type": "heatmap",
+                    "id": f"p{p_idx}_s{series_idx}",
+                    "label": im.get_label() if not im.get_label().startswith("_") else "Heatmap",
+                    "rows": rows,
+                    "cols": cols,
+                    "extent": ext,
+                    "origin": getattr(im, "origin", "upper"),
+                    "vmin": vmin,
+                    "vmax": vmax,
+                    "lut": lut,
+                    "values": val_pack,
+                    "alpha": float(im.get_alpha() if im.get_alpha() is not None else 1.0),
+                })
+                series_idx += 1
+                total_points += rows * cols
+
+        # 2. QuadMesh (pcolormesh)
+        for coll in ax.collections:
+            if not coll.get_visible() or not isinstance(coll, QuadMesh):
+                continue
+            arr = coll.get_array()
+            if arr is None:
+                continue
+            arr_2d = np.ma.filled(arr, np.nan)
+            coords = getattr(coll, "_coordinates", None)
+            if coords is None:
+                continue
+            if arr_2d.ndim == 1 and coords.ndim == 3:
+                r_m, c_m = coords.shape[0] - 1, coords.shape[1] - 1
+                if r_m * c_m == arr_2d.size:
+                    arr_2d = arr_2d.reshape(r_m, c_m)
+            if arr_2d.ndim != 2:
+                continue
+            rows, cols = int(arr_2d.shape[0]), int(arr_2d.shape[1])
+            xs_c = coords[:, :, 0]
+            ys_c = coords[:, :, 1]
+            ext = [float(np.nanmin(xs_c)), float(np.nanmax(xs_c)), float(np.nanmin(ys_c)), float(np.nanmax(ys_c))]
+            vmin, vmax = coll.get_clim()
+            vmin = float(vmin) if vmin is not None and math.isfinite(vmin) else float(np.nanmin(arr_2d))
+            vmax = float(vmax) if vmax is not None and math.isfinite(vmax) else float(np.nanmax(arr_2d))
+            if vmin == vmax:
+                vmax = vmin + 1.0
+            cmap = coll.get_cmap()
+            lut = [_rgba_to_hex(cmap(t))[0] for t in np.linspace(0.0, 1.0, 256)]
+            use_comp = (compress is True) or (compress == "auto" and rows * cols >= compress_threshold)
+            layers.append({
+                "type": "heatmap",
+                "id": f"p{p_idx}_s{series_idx}",
+                "label": coll.get_label() if not coll.get_label().startswith("_") else "Heatmap",
+                "rows": rows,
+                "cols": cols,
+                "extent": ext,
+                "origin": "lower",
+                "vmin": vmin,
+                "vmax": vmax,
+                "lut": lut,
+                "values": _pack_float32(arr_2d.astype(np.float32).ravel(), compress=use_comp),
+                "alpha": float(coll.get_alpha() if coll.get_alpha() is not None else 1.0),
+            })
+            series_idx += 1
+            total_points += rows * cols
+
+        # 3. Polygons (PolyCollection: fill_between, violins, KDE ribbons)
+        for coll in ax.collections:
+            if not coll.get_visible() or not isinstance(coll, PolyCollection):
+                continue
+            paths = coll.get_paths()
+            if not paths:
+                continue
+            fcs = coll.get_facecolors()
+            ecs = coll.get_edgecolors()
+            fc_hex, fc_a = _rgba_to_hex(fcs[0]) if len(fcs) else ("#0072b2", 0.25)
+            ec_hex, ec_a = _rgba_to_hex(ecs[0]) if len(ecs) else (fc_hex, 0.0)
+            if coll.get_alpha() is not None:
+                fc_a = float(coll.get_alpha())
+            polys = []
+            for pth in paths:
+                verts = np.asarray(pth.vertices, dtype=float)
+                if verts.ndim != 2 or verts.shape[0] < 3:
+                    continue
+                mask = np.isfinite(verts[:, 0]) & np.isfinite(verts[:, 1])
+                verts = verts[mask]
+                if verts.shape[0] < 3:
+                    continue
+                # Downsample ultra-dense polygon outlines gently (>1500 verts per poly)
+                if verts.shape[0] > 1500:
+                    step = max(1, verts.shape[0] // 1500)
+                    verts = verts[::step]
+                polys.append([
+                    [round(float(v), 5) for v in verts[:, 0]],
+                    [round(float(v), 5) for v in verts[:, 1]],
+                ])
+            if polys:
+                lbl = coll.get_label()
+                layers.append({
+                    "type": "polygon",
+                    "id": f"p{p_idx}_s{series_idx}",
+                    "label": lbl if lbl and not lbl.startswith("_") else f"Region {series_idx + 1}",
+                    "has_label": bool(lbl and not lbl.startswith("_")),
+                    "fill": fc_hex,
+                    "fill_alpha": round(fc_a, 3),
+                    "stroke": ec_hex,
+                    "stroke_alpha": round(ec_a, 3),
+                    "polygons": polys,
+                })
+                series_idx += 1
+
+        # 4. Bars / Rectangle patches
+        bar_rects = [p for p in ax.patches if isinstance(p, Rectangle) and p is not ax.patch and p.get_visible()]
+        if bar_rects:
+            # Group bars by label (preserving legend groups cleanly)
+            groups: dict[str, list[Rectangle]] = {}
+            for r in bar_rects:
+                lbl = r.get_label()
+                if not lbl or lbl.startswith("_"):
+                    lbl = "__bars__"
+                groups.setdefault(lbl, []).append(r)
+
+            for g_lbl, rects in groups.items():
+                meta_raw = None
+                for r in rects:
+                    meta_raw = _resolve_artist_meta(r, ax, data)
+                    if meta_raw is not None:
+                        break
+                # Check if container attached metadata on first rect
+                cols_m, pref_lbl = _normalize_metadata(meta_raw, len(rects))
+                lbl_col = _guess_label_col(cols_m, pref_lbl)
+                items = []
+                for idx_r, r in enumerate(rects):
+                    bx, by = float(r.get_x()), float(r.get_y())
+                    bw, bh = float(r.get_width()), float(r.get_height())
+                    if not all(math.isfinite(v) for v in (bx, by, bw, bh)):
+                        continue
+                    fc_hex, fc_a = _rgba_to_hex(r.get_facecolor())
+                    ec_hex, ec_a = _rgba_to_hex(r.get_edgecolor())
+                    row_meta = {k: vals[idx_r] for k, vals in cols_m.items()} if cols_m else {}
+                    items.append({
+                        "x": bx, "y": by, "w": bw, "h": bh,
+                        "fill": fc_hex, "alpha": round(fc_a, 3),
+                        "stroke": ec_hex, "stroke_alpha": round(ec_a, 3),
+                        "meta": row_meta,
+                    })
+                if items:
+                    layers.append({
+                        "type": "bar",
+                        "id": f"p{p_idx}_s{series_idx}",
+                        "label": g_lbl if g_lbl != "__bars__" else f"Bars {series_idx + 1}",
+                        "has_label": g_lbl != "__bars__",
+                        "color": items[0]["fill"],
+                        "label_col": lbl_col,
+                        "bars": items,
+                    })
+                    series_idx += 1
+                    total_points += len(items)
+
+        # 5. Lines & Reference Lines (Line2D)
+        for line in ax.lines:
+            if not line.get_visible():
+                continue
+            xdata = np.asarray(line.get_xdata(), dtype=float)
+            ydata = np.asarray(line.get_ydata(), dtype=float)
+            if xdata.size == 0 or ydata.size == 0:
+                continue
+            col_hex, col_a = _color_to_hex(line.get_color(), "#0072b2")
+            if line.get_alpha() is not None:
+                col_a = float(line.get_alpha())
+            ls = _normalize_linestyle(line.get_linestyle())
+            lw = float(line.get_linewidth() or 1.2)
+            lbl = line.get_label()
+            clean_lbl = lbl if lbl and not lbl.startswith("_") else ""
+
+            # Detect axhline / axvline blended transforms
+            tr = line.get_transform()
+            if tr == ax.get_yaxis_transform() and ydata.size >= 1 and math.isfinite(float(ydata[0])):
+                reflines.append({
+                    "orient": "h",
+                    "value": float(ydata[0]),
+                    "color": col_hex,
+                    "alpha": round(col_a, 3),
+                    "ls": ls,
+                    "lw": lw,
+                    "label": clean_lbl,
+                })
+                continue
+            if tr == ax.get_xaxis_transform() and xdata.size >= 1 and math.isfinite(float(xdata[0])):
+                reflines.append({
+                    "orient": "v",
+                    "value": float(xdata[0]),
+                    "color": col_hex,
+                    "alpha": round(col_a, 3),
+                    "ls": ls,
+                    "lw": lw,
+                    "label": clean_lbl,
+                })
+                continue
+
+            valid = np.isfinite(xdata) & np.isfinite(ydata)
+            if xscale == "log":
+                valid &= (xdata > 0)
+            if yscale == "log":
+                valid &= (ydata > 0)
+            dropped = int(xdata.size - np.count_nonzero(valid))
+            total_dropped_nonfinite += dropped
+            xv = xdata[valid]
+            yv = ydata[valid]
+            if xv.size == 0:
+                continue
+            use_comp = (compress is True) or (compress == "auto" and xv.size >= compress_threshold)
+            meta_raw = _resolve_artist_meta(line, ax, data)
+            cols_m, pref_lbl = _normalize_metadata(meta_raw, int(xdata.size))
+            lbl_col = _guess_label_col(cols_m, pref_lbl)
+            marker = str(line.get_marker() or "None")
+            if marker in ("None", "none", "", " "):
+                marker = "none"
+            layers.append({
+                "type": "line",
+                "id": f"p{p_idx}_s{series_idx}",
+                "label": clean_lbl or f"Series {series_idx + 1}",
+                "has_label": bool(clean_lbl),
+                "color": col_hex,
+                "alpha": round(col_a, 3),
+                "lw": lw,
+                "ls": ls,
+                "marker": marker,
+                "ms": float(line.get_markersize() or 4.0),
+                "n": int(xv.size),
+                "x": _pack_float32(xv, compress=use_comp),
+                "y": _pack_float32(yv, compress=use_comp),
+                "label_col": lbl_col,
+                "meta": _pack_columnar_meta(cols_m, valid, compress=use_comp),
+            })
+            series_idx += 1
+            total_points += int(xv.size)
+
+        # 6. Scatter / PathCollection
+        for coll in ax.collections:
+            if not coll.get_visible() or not isinstance(coll, PathCollection):
+                continue
+            offsets = coll.get_offsets()
+            if offsets is None or len(offsets) == 0:
+                continue
+            xy = np.ma.filled(np.asarray(offsets, dtype=float), np.nan)
+            if xy.ndim != 2 or xy.shape[1] < 2:
+                continue
+            xs_all = xy[:, 0]
+            ys_all = xy[:, 1]
+            n_raw = int(xs_all.size)
+            valid = np.isfinite(xs_all) & np.isfinite(ys_all)
+            if xscale == "log":
+                valid &= (xs_all > 0)
+            if yscale == "log":
+                valid &= (ys_all > 0)
+            total_dropped_nonfinite += int(n_raw - np.count_nonzero(valid))
+            xv = xs_all[valid]
+            yv = ys_all[valid]
+            n_pts = int(xv.size)
+            if n_pts == 0:
+                continue
+
+            # Resolve colors (handle colormapped arrays cleanly)
+            arr_c = coll.get_array()
+            if arr_c is not None and len(arr_c) == n_raw:
+                fcs = coll.to_rgba(np.ma.filled(arr_c, np.nan))
+            else:
+                fcs = coll.get_facecolors()
+            ecs = coll.get_edgecolors()
+            hollow = False
+            if len(fcs) == 0 and len(ecs) > 0:
+                fcs = ecs
+                hollow = True
+
+            if len(fcs) == 0:
+                color_spec: dict[str, Any] = {"mode": "single", "hex": "#0072b2", "alpha": 0.85}
+            elif len(fcs) == 1:
+                hx, al = _rgba_to_hex(fcs[0])
+                if coll.get_alpha() is not None:
+                    al = float(coll.get_alpha())
+                color_spec = {"mode": "single", "hex": hx, "alpha": round(al, 3)}
+            else:
+                # Per-point colors: deduplicate into compact palette!
+                fcs_v = fcs[valid] if len(fcs) == n_raw else np.resize(fcs, (n_pts, 4))
+                # Quantize RGB to uint8 cleanly via vectorized numpy
+                rgb = np.clip(np.round(fcs_v[:, :3] * 255.0), 0, 255).astype(np.uint8)
+                codes = (rgb[:, 0].astype(np.uint32) << 16) | (rgb[:, 1].astype(np.uint32) << 8) | rgb[:, 2].astype(np.uint32)
+                uniq_codes, inv = np.unique(codes, return_inverse=True)
+                palette = [f"#{(c >> 16) & 255:02x}{(c >> 8) & 255:02x}{c & 255:02x}" for c in uniq_codes.tolist()]
+                al = float(coll.get_alpha()) if coll.get_alpha() is not None else float(np.median(fcs_v[:, 3]))
+                if len(palette) == 1:
+                    color_spec = {"mode": "single", "hex": palette[0], "alpha": round(al, 3)}
+                else:
+                    use_comp_c = (compress is True) or (compress == "auto" and n_pts >= compress_threshold)
+                    color_spec = {
+                        "mode": "palette",
+                        "palette": palette,
+                        "idx": _pack_uint(inv, compress=use_comp_c),
+                        "alpha": round(al, 3),
+                    }
+
+            # Sizes -> radii in CSS pixels
+            sizes = np.asarray(coll.get_sizes(), dtype=float)
+            if sizes.size == 0:
+                r_spec: dict[str, Any] = {"mode": "single", "r": 3.0}
+            elif sizes.size == 1 or float(np.ptp(sizes)) < 1e-6:
+                r_px = max(1.6, min(14.0, math.sqrt(max(float(sizes[0]), 1.0)) * 0.65))
+                r_spec = {"mode": "single", "r": round(r_px, 2)}
+            else:
+                sv = sizes[valid] if sizes.size == n_raw else np.resize(sizes, n_pts)
+                rv = np.clip(np.sqrt(np.maximum(sv, 1.0)) * 0.65, 1.6, 16.0).astype(np.float32)
+                use_comp_r = (compress is True) or (compress == "auto" and n_pts >= compress_threshold)
+                r_spec = {"mode": "array", "r": _pack_float32(rv, compress=use_comp_r)}
+
+            use_comp = (compress is True) or (compress == "auto" and n_pts >= compress_threshold)
+            meta_raw = _resolve_artist_meta(coll, ax, data)
+            cols_m, pref_lbl = _normalize_metadata(meta_raw, n_raw)
+
+            # Auto-attach nearest ax.text labels if no explicit label column exists
+            if not cols_m:
+                auto_lbls = _match_text_annotations_to_scatter(texts_out, xv, yv, xlim, ylim)
+                if auto_lbls is not None:
+                    cols_m = {"annotation": auto_lbls}
+                    valid_for_meta = None
+                else:
+                    valid_for_meta = valid
+            else:
+                valid_for_meta = valid
+
+            # Also include color-mapped numeric value if present and not already in cols_m
+            if arr_c is not None and len(arr_c) == n_raw and "color_value" not in cols_m:
+                c_vals = np.ma.filled(arr_c, np.nan).tolist()
+                if valid_for_meta is None:
+                    c_vals = [v for v, keep in zip(c_vals, valid) if keep]
+                cols_m["color_value"] = c_vals
+
+            lbl_col = _guess_label_col(cols_m, pref_lbl)
+            lbl = coll.get_label()
+            clean_lbl = lbl if lbl and not lbl.startswith("_") else f"Scatter {series_idx + 1}"
+            swatch = color_spec["hex"] if color_spec["mode"] == "single" else color_spec["palette"][0]
+
+            layers.append({
+                "type": "scatter",
+                "id": f"p{p_idx}_s{series_idx}",
+                "label": clean_lbl,
+                "has_label": bool(lbl and not lbl.startswith("_")),
+                "swatch": swatch,
+                "hollow": hollow,
+                "n": n_pts,
+                "x": _pack_float32(xv, compress=use_comp),
+                "y": _pack_float32(yv, compress=use_comp),
+                "color": color_spec,
+                "radius": r_spec,
+                "label_col": lbl_col,
+                "meta": _pack_columnar_meta(cols_m, valid_for_meta, compress=use_comp),
+            })
+            series_idx += 1
+            total_points += n_pts
+
+        # Grid lines presence
+        has_xgrid = any(gl.get_visible() for gl in ax.get_xgridlines())
+        has_ygrid = any(gl.get_visible() for gl in ax.get_ygridlines())
+
+        letter = panel_letters[p_idx] if p_idx < len(panel_letters) else str(p_idx + 1)
+        panels.append({
+            "id": f"panel_{p_idx}",
+            "letter": letter,
+            "title": panel_title,
+            "xlabel": xlabel,
+            "ylabel": ylabel,
+            "bbox": [round(float(pos.x0), 4), round(float(pos.y0), 4), round(float(pos.width), 4), round(float(pos.height), 4)],
+            "xlim": [xlim[0], xlim[1]],
+            "ylim": [ylim[0], ylim[1]],
+            "xscale": xscale,
+            "yscale": yscale,
+            "xticks": _extract_tick_labels(ax, "x"),
+            "yticks": _extract_tick_labels(ax, "y"),
+            "sharex": sharex_groups.get(id(ax)),
+            "sharey": sharey_groups.get(id(ax)),
+            "xgrid": has_xgrid,
+            "ygrid": has_ygrid,
+            "layers": layers,
+            "reflines": reflines,
+            "texts": texts_out,
+        })
+
+    colorbars = [cb for cb in (_extract_colorbar_spec(ax) for ax in cbar_axes) if cb is not None]
+
+    scene: dict[str, Any] = {
+        "schema": "lab-figure-interactive/v1",
+        "stem": stem,
+        "title": title or suptitle or stem.replace("_", " "),
+        "subtitle": subtitle or "",
+        "notes": notes or "",
+        "created_utc": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "figsize_in": [round(fig_w, 3), round(fig_h, 3)],
+        "total_points": int(total_points),
+        "dropped_nonfinite": int(total_dropped_nonfinite),
+        "lod_threshold": DEFAULT_LOD_THRESHOLD,
+        "metadata": metadata or {},
+        "panels": panels,
+        "colorbars": colorbars,
+    }
+    return scene
+
+
+# ---------------------------------------------------------------------------
+# Self-Contained HTML5 Canvas + Spatial Grid Viewer Template
+# ---------------------------------------------------------------------------
+
+_HTML_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="page-check" content="skip">
+<title>__TITLE_ESC__ — Interactive Scientific Figure</title>
+<style>
+:root {
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --border: #d8e1ec;
+  --text: #0f172a;
+  --text-muted: #475569;
+  --text-faint: #64748b;
+  --accent: #0072b2;
+  --accent-soft: rgba(0, 114, 178, 0.12);
+  --highlight: #d55e00;
+  --pin: #009e73;
+  --canvas-bg: #ffffff;
+  --axis-color: #334155;
+  --grid-color: #e2e8f0;
+  --crosshair: rgba(0, 114, 178, 0.55);
+  --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  --radius: 8px;
+  --font: Arial, Helvetica, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+html[data-theme="dark"] {
+  /* Sage Horizon approved dark palette */
+  --bg: #0c1320;
+  --surface: #131e30;
+  --surface-2: #19263c;
+  --border: #25354f;
+  --text: #e5ece2;
+  --text-muted: #b5c3bc;
+  --text-faint: #8496a8;
+  --accent: #7c9fc4;
+  --accent-soft: rgba(124, 159, 196, 0.18);
+  --highlight: #ebae7e;
+  --pin: #9dbb87;
+  --canvas-bg: #0f1827;
+  --axis-color: #b5c3bc;
+  --grid-color: #1f2f46;
+  --crosshair: rgba(235, 174, 126, 0.65);
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+@page {
+  margin: 12mm;
+  @bottom-center {
+    content: counter(page) " of " counter(pages);
+    font-family: Arial, sans-serif;
+    font-size: 9pt;
+    color: #475569;
+  }
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow: hidden;
+}
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+}
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  z-index: 20;
+  flex-wrap: wrap;
+}
+.title-block {
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  margin-right: 6px;
+}
+.title-main {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 480px;
+}
+.title-sub {
+  font-size: 11px;
+  color: var(--text-faint);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.toolbar-spacer { flex: 1; min-width: 8px; }
+.search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.search-input {
+  width: 210px;
+  padding: 5px 28px 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--font);
+  outline: none;
+  transition: border-color 0.15s;
+}
+.search-input:focus { border-color: var(--accent); background: var(--surface); }
+.search-count {
+  position: absolute;
+  right: 7px;
+  font-size: 10px;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+.btn-group {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-2);
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  font-family: var(--font);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  white-space: nowrap;
+}
+.btn:hover { background: var(--surface-2); border-color: var(--accent); }
+.btn.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+.btn-group .btn {
+  border: none;
+  border-radius: 0;
+  border-right: 1px solid var(--border);
+}
+.btn-group .btn:last-child { border-right: none; }
+.btn-icon {
+  padding: 5px 7px;
+  min-width: 30px;
+}
+.workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.stage-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 8px;
+  overflow: hidden;
+}
+.legend-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-height: 34px;
+}
+.legend-bar.empty { display: none; }
+.legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: opacity 0.12s, border-color 0.12s;
+}
+.legend-chip:hover { border-color: var(--accent); }
+.legend-chip.hidden { opacity: 0.35; text-decoration: line-through; }
+.legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.canvas-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--canvas-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+#plot-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+#plot-canvas.dragging { cursor: grabbing; }
+#plot-canvas.box-zoom { cursor: crosshair; }
+#plot-canvas.hovering { cursor: pointer; }
+.panel-overlays {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.panel-max-btn {
+  position: absolute;
+  pointer-events: auto;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 0.12s, border-color 0.12s;
+}
+.panel-max-btn:hover { opacity: 1; border-color: var(--accent); color: var(--accent); }
+.tooltip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 50;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 7px 10px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  font-size: 12px;
+  max-width: 300px;
+  display: none;
+}
+.tooltip-title {
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 3px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tooltip-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.tooltip-val {
+  font-family: var(--mono);
+  color: var(--text);
+  font-weight: 500;
+}
+.inspector {
+  width: 330px;
+  max-width: 42vw;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: width 0.18s ease, min-width 0.18s ease;
+}
+.inspector.collapsed {
+  width: 0;
+  min-width: 0;
+  border-left: none;
+}
+.inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 700;
+  font-size: 13px;
+}
+.inspector-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 10px;
+}
+.card-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  margin-bottom: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.kv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.kv-table tr { border-bottom: 1px solid var(--border); }
+.kv-table tr:last-child { border-bottom: none; }
+.kv-table th {
+  text-align: left;
+  padding: 4px 6px 4px 0;
+  color: var(--text-muted);
+  font-weight: 600;
+  vertical-align: top;
+  width: 40%;
+}
+.kv-table td {
+  padding: 4px 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text);
+  word-break: break-word;
+}
+.pin-table-wrap {
+  max-height: 210px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+}
+.pin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+  font-family: var(--mono);
+}
+.pin-table th, .pin-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+.pin-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-family: var(--font);
+}
+.pin-table tr:hover td { background: var(--accent-soft); cursor: pointer; }
+.empty-hint {
+  color: var(--text-faint);
+  font-size: 12px;
+  text-align: left;
+}
+.action-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 14px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-faint);
+  flex-wrap: wrap;
+}
+.kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--surface-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.toast {
+  position: fixed;
+  bottom: 36px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--text);
+  color: var(--surface);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  z-index: 60;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.toast.show { opacity: 0.95; }
+@media (max-width: 820px) {
+  .inspector { position: absolute; right: 0; top: 0; bottom: 0; z-index: 30; width: 300px; max-width: 86vw; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="toolbar">
+    <div class="title-block">
+      <div class="title-main" id="fig-title">__TITLE_ESC__</div>
+      <div class="title-sub">
+        <span class="pill" id="stat-points">0 pts</span>
+        <span class="pill" id="stat-zoom">1.0×</span>
+        <span class="pill" id="stat-render">Canvas</span>
+      </div>
+    </div>
+
+    <div class="search-wrap">
+      <input id="search-box" class="search-input" type="search" placeholder="Search label or metadata (/)" aria-label="Search points">
+      <span class="search-count" id="search-count"></span>
+    </div>
+    <button class="btn" id="btn-focus-matches" title="Zoom to search matches" style="display:none">Focus</button>
+
+    <div class="toolbar-spacer"></div>
+
+    <div class="btn-group" role="group" aria-label="Interaction mode">
+      <button class="btn active" id="btn-mode-pan" title="Drag to pan, scroll to zoom">Pan</button>
+      <button class="btn" id="btn-mode-box" title="Drag rectangle to zoom in (B)">Box Zoom</button>
+    </div>
+
+    <div class="btn-group" role="group" aria-label="Zoom controls">
+      <button class="btn btn-icon" id="btn-zoom-in" title="Zoom in (+)">+</button>
+      <button class="btn btn-icon" id="btn-zoom-out" title="Zoom out (−)">−</button>
+      <button class="btn" id="btn-reset" title="Reset zoom, filters, and search (R)">Reset View</button>
+    </div>
+
+    <button class="btn" id="btn-export-png" title="Download high-resolution PNG snapshot">PNG 2×</button>
+    <button class="btn" id="btn-export-csv" title="Download visible (or pinned) points as CSV">CSV</button>
+    <button class="btn btn-icon" id="btn-theme" title="Toggle Light / Sage Horizon Dark theme" aria-label="Toggle theme">◐</button>
+    <button class="btn btn-icon" id="btn-sidebar" title="Hide inspector" aria-controls="inspector" aria-expanded="true">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="1.5" y="2.2" width="13" height="11.6" rx="2"/>
+        <line x1="10.2" y1="2.2" x2="10.2" y2="13.8"/>
+      </svg>
+    </button>
+  </header>
+
+  <main class="workspace">
+    <section class="stage-wrap">
+      <div class="legend-bar empty" id="legend-bar"></div>
+      <div class="canvas-stage" id="canvas-stage">
+        <canvas id="plot-canvas"></canvas>
+        <div class="panel-overlays" id="panel-overlays"></div>
+      </div>
+    </section>
+
+    <aside class="inspector" id="inspector" aria-label="Point inspector">
+      <div class="inspector-head">
+        <span>Data Inspector</span>
+        <span class="pill" id="inspector-panel-tag">Panel A</span>
+      </div>
+      <div class="inspector-body">
+        <div class="card">
+          <div class="card-title">
+            <span>Selected Datum</span>
+            <span id="sel-coords-badge"></span>
+          </div>
+          <div id="sel-content" class="empty-hint">
+            Click any dot, bar, line vertex, or heatmap cell to inspect all values and metadata. Hold <b>Shift + Click</b> to pin multiple points for comparison.
+          </div>
+        </div>
+
+        <div class="card" id="pins-card" style="display:none">
+          <div class="card-title">
+            <span>Pinned Points (<span id="pin-count">0</span>)</span>
+            <button class="btn" id="btn-clear-pins" style="padding:2px 6px;font-size:11px">Clear</button>
+          </div>
+          <div class="pin-table-wrap">
+            <table class="pin-table" id="pin-table"></table>
+          </div>
+          <div class="action-row">
+            <button class="btn" id="btn-copy-pins" style="font-size:11px">Copy TSV</button>
+            <button class="btn" id="btn-csv-pins" style="font-size:11px">Download Pinned CSV</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title"><span>Figure Provenance</span></div>
+          <table class="kv-table" id="prov-table"></table>
+        </div>
+
+        <details class="card">
+          <summary style="cursor:pointer;font-weight:700;font-size:11.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.03em">Controls &amp; Shortcuts</summary>
+          <div style="margin-top:8px;font-size:11.5px;color:var(--text-muted);display:flex;flex-direction:column;gap:4px">
+            <div><span class="kbd">Wheel</span> Zoom at cursor (<span class="kbd">Shift</span> X-only, <span class="kbd">Alt</span> Y-only)</div>
+            <div><span class="kbd">Drag</span> Pan view (or Box Zoom when active)</div>
+            <div><span class="kbd">Click</span> Inspect nearest dot / cell / bar</div>
+            <div><span class="kbd">Shift+Click</span> Pin point to comparison table</div>
+            <div><span class="kbd">Double-Click</span> Reset clicked panel zoom</div>
+            <div><span class="kbd">B</span> Toggle Box Zoom · <span class="kbd">R</span> Reset all · <span class="kbd">/</span> Search</div>
+          </div>
+        </details>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="statusbar">
+    <span id="status-left">Wheel to zoom · Drag to pan · Click any dot to inspect · Double-click to reset</span>
+    <span id="status-right">lab-figure-format interactive HTML (offline canvas)</span>
+  </footer>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+<div class="toast" id="toast"></div>
+
+<script id="figure-scene" type="application/json">__SCENE_JSON__</script>
+<script>
+(function() {
+  "use strict";
+
+  const SCENE = JSON.parse(document.getElementById("figure-scene").textContent);
+
+  // ---- Binary decoding (TypedArray + native raw-deflate) ------------------
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const len = bin.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
+  async function inflateRaw(bytes) {
+    if (typeof DecompressionStream === "undefined") {
+      throw new Error("Browser lacks DecompressionStream('deflate-raw') for compressed figure payload.");
+    }
+    const ds = new DecompressionStream("deflate-raw");
+    const writer = ds.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    const chunks = [];
+    const reader = ds.readable.getReader();
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const c of chunks) { out.set(c, offset); offset += c.byteLength; }
+    return out;
+  }
+
+  async function unpackBuffer(spec) {
+    if (!spec || !spec.b64) return null;
+    let bytes = b64ToBytes(spec.b64);
+    if (spec.enc === "deflate-raw") {
+      bytes = await inflateRaw(bytes);
+    }
+    const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    if (spec.dtype === "f32") return new Float32Array(buf);
+    if (spec.dtype === "u8") return new Uint8Array(buf);
+    if (spec.dtype === "u16") return new Uint16Array(buf);
+    if (spec.dtype === "u32") return new Uint32Array(buf);
+    return bytes;
+  }
+
+  async function unpackMeta(metaSpec) {
+    const out = {};
+    if (!metaSpec) return out;
+    const decoder = new TextDecoder("utf-8");
+    for (const [col, spec] of Object.entries(metaSpec)) {
+      if (spec.kind === "num" || spec.kind === "int") {
+        out[col] = { kind: spec.kind, data: await unpackBuffer(spec) };
+      } else if (spec.kind === "cat") {
+        out[col] = { kind: "cat", dict: spec.dict, idx: await unpackBuffer(spec) };
+      } else if (spec.kind === "str") {
+        const bytes = await unpackBuffer(spec);
+        out[col] = { kind: "str", data: decoder.decode(bytes).split("\n") };
+      }
+    }
+    return out;
+  }
+
+  function getMetaVal(metaObj, col, i) {
+    const c = metaObj[col];
+    if (!c) return "";
+    if (c.kind === "num" || c.kind === "int") {
+      const v = c.data[i];
+      if (!Number.isFinite(v)) return "";
+      return c.kind === "int" ? Math.round(v) : v;
+    }
+    if (c.kind === "cat") return c.dict[c.idx[i]] ?? "";
+    if (c.kind === "str") return c.data[i] ?? "";
+    return "";
+  }
+
+  function fmtNum(v) {
+    if (v === null || v === undefined || v === "") return "";
+    if (typeof v === "string") return v;
+    if (!Number.isFinite(v)) return "NaN";
+    const av = Math.abs(v);
+    if (av === 0) return "0";
+    if (av >= 1e5 || (av > 0 && av < 1e-3)) return v.toExponential(3);
+    if (Number.isInteger(v)) return String(v);
+    return Number(v.toPrecision(5)).toString();
+  }
+
+  // ---- Scale transforms (linear / log / symlog) ---------------------------
+  function toScale(v, scale) {
+    if (scale === "log") return v > 0 ? Math.log10(v) : NaN;
+    if (scale === "symlog") return Math.sign(v) * Math.log10(1 + Math.abs(v));
+    return v;
+  }
+  function fromScale(s, scale) {
+    if (scale === "log") return Math.pow(10, s);
+    if (scale === "symlog") return Math.sign(s) * (Math.pow(10, Math.abs(s)) - 1);
+    return s;
+  }
+
+  function supStr(n) {
+    const map = { "-": "−", "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹" };
+    return String(n).split("").map(c => map[c] || c).join("");
+  }
+
+  function niceTicks(d0, d1, count, scale) {
+    if (scale === "log") {
+      const s0 = Math.min(toScale(d0, "log"), toScale(d1, "log"));
+      const s1 = Math.max(toScale(d0, "log"), toScale(d1, "log"));
+      if (!Number.isFinite(s0) || !Number.isFinite(s1)) return [];
+      const pMin = Math.floor(s0);
+      const pMax = Math.ceil(s1);
+      const span = Math.max(1, pMax - pMin);
+      const step = span <= 6 ? 1 : Math.max(1, Math.ceil(span / Math.max(2, count)));
+      const out = [];
+      for (let p = pMin; p <= pMax; p += step) {
+        const val = Math.pow(10, p);
+        if (val >= Math.min(d0, d1) * 0.999 && val <= Math.max(d0, d1) * 1.001) {
+          out.push({ val, label: p === 0 ? "1" : (p === 1 ? "10" : "10" + supStr(p)) });
+        }
+      }
+      if (out.length >= 2) return out;
+    }
+    const lo = Math.min(d0, d1), hi = Math.max(d0, d1);
+    const span = hi - lo;
+    if (!(span > 0) || !Number.isFinite(span)) return [{ val: lo, label: fmtNum(lo) }];
+    const rawStep = span / Math.max(2, count);
+    const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const norm = rawStep / mag;
+    let nice = 1;
+    if (norm < 1.5) nice = 1;
+    else if (norm < 3) nice = 2;
+    else if (norm < 7) nice = 5;
+    else nice = 10;
+    const step = nice * mag;
+    const start = Math.ceil(lo / step) * step;
+    const ticks = [];
+    for (let v = start; v <= hi + step * 1e-6; v += step) {
+      const clean = Math.abs(v) < step * 1e-9 ? 0 : v;
+      ticks.push({ val: clean, label: fmtNum(clean) });
+      if (ticks.length > 30) break;
+    }
+    return ticks;
+  }
+
+  // ---- O(1) Flat CSR Uniform Spatial Grid (Zero JS object bloat) ----------
+  const GRID_N = 64;
+  function buildSpatialGrid(panel) {
+    // Index all scatter & line vertices in panel's initial transformed domain
+    const x0 = toScale(panel.origXlim[0], panel.xscale);
+    const x1 = toScale(panel.origXlim[1], panel.xscale);
+    const y0 = toScale(panel.origYlim[0], panel.yscale);
+    const y1 = toScale(panel.origYlim[1], panel.yscale);
+    const xmin = Math.min(x0, x1), xmax = Math.max(x0, x1);
+    const ymin = Math.min(y0, y1), ymax = Math.max(y0, y1);
+    const dx = (xmax - xmin) || 1;
+    const dy = (ymax - ymin) || 1;
+
+    const indexedLayers = [];
+    let total = 0;
+    for (let li = 0; li < panel.layers.length; li++) {
+      const l = panel.layers[li];
+      if (l.type === "scatter" || l.type === "line") {
+        indexedLayers.push(li);
+        total += l.n;
+      }
+    }
+    if (total === 0) return null;
+
+    const nCells = GRID_N * GRID_N;
+    const counts = new Int32Array(nCells);
+    for (const li of indexedLayers) {
+      const l = panel.layers[li];
+      const xs = l.sx, ys = l.sy;
+      for (let i = 0; i < l.n; i++) {
+        const cx = Math.max(0, Math.min(GRID_N - 1, Math.floor(((xs[i] - xmin) / dx) * GRID_N)));
+        const cy = Math.max(0, Math.min(GRID_N - 1, Math.floor(((ys[i] - ymin) / dy) * GRID_N)));
+        counts[cy * GRID_N + cx]++;
+      }
+    }
+    const starts = new Int32Array(nCells + 1);
+    for (let c = 0; c < nCells; c++) starts[c + 1] = starts[c] + counts[c];
+    const cursor = starts.slice(0, nCells);
+    const ptIdx = new Int32Array(total);
+    const ptLayer = new Uint16Array(total);
+
+    for (const li of indexedLayers) {
+      const l = panel.layers[li];
+      const xs = l.sx, ys = l.sy;
+      for (let i = 0; i < l.n; i++) {
+        const cx = Math.max(0, Math.min(GRID_N - 1, Math.floor(((xs[i] - xmin) / dx) * GRID_N)));
+        const cy = Math.max(0, Math.min(GRID_N - 1, Math.floor(((ys[i] - ymin) / dy) * GRID_N)));
+        const pos = cursor[cy * GRID_N + cx]++;
+        ptIdx[pos] = i;
+        ptLayer[pos] = li;
+      }
+    }
+    return { xmin, xmax, ymin, ymax, dx, dy, starts, ptIdx, ptLayer };
+  }
+
+  // ---- Application State --------------------------------------------------
+  const state = {
+    panels: [],
+    colorbars: SCENE.colorbars || [],
+    activePanelIdx: 0,
+    maximizedPanelIdx: null,
+    mode: "pan", // "pan" | "box"
+    theme: "light",
+    hiddenSeries: new Set(),
+    searchQuery: "",
+    searchMatches: [], // [{panelIdx, layerIdx, pointIdx}]
+    selected: null,    // {panelIdx, kind, layerIdx, pointIdx, row, col, val, x, y, color, label, fields}
+    hovered: null,
+    pins: [],
+    interacting: false,
+    settleTimer: null,
+    drag: null,
+    boxRect: null,
+    canvasW: 800,
+    canvasH: 500,
+    dpr: 1,
+  };
+
+  // DOM refs
+  const canvas = document.getElementById("plot-canvas");
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const stageEl = document.getElementById("canvas-stage");
+  const overlaysEl = document.getElementById("panel-overlays");
+  const legendBar = document.getElementById("legend-bar");
+  const tooltipEl = document.getElementById("tooltip");
+  const toastEl = document.getElementById("toast");
+  const inspectorEl = document.getElementById("inspector");
+  const selContentEl = document.getElementById("sel-content");
+  const selCoordsBadge = document.getElementById("sel-coords-badge");
+  const panelTagEl = document.getElementById("inspector-panel-tag");
+  const searchBox = document.getElementById("search-box");
+  const searchCountEl = document.getElementById("search-count");
+  const focusMatchesBtn = document.getElementById("btn-focus-matches");
+  const statPointsEl = document.getElementById("stat-points");
+  const statZoomEl = document.getElementById("stat-zoom");
+  const statRenderEl = document.getElementById("stat-render");
+
+  let toastTimer = null;
+  function showToast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1800);
+  }
+
+  function themeColor(varName) {
+    return getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+  }
+
+  // ---- Decode Scene Async -------------------------------------------------
+  async function initScene() {
+    for (const p of SCENE.panels) {
+      const panel = {
+        ...p,
+        origXlim: [...p.xlim],
+        origYlim: [...p.ylim],
+        xlim: [...p.xlim],
+        ylim: [...p.ylim],
+        rect: { x: 0, y: 0, w: 100, h: 100 },
+        layers: [],
+        grid: null,
+      };
+      for (const l of p.layers) {
+        if (l.type === "scatter" || l.type === "line") {
+          const x = await unpackBuffer(l.x);
+          const y = await unpackBuffer(l.y);
+          const sx = new Float32Array(x.length);
+          const sy = new Float32Array(y.length);
+          for (let i = 0; i < x.length; i++) {
+            sx[i] = toScale(x[i], panel.xscale);
+            sy[i] = toScale(y[i], panel.yscale);
+          }
+          const layer = { ...l, x, y, sx, sy, meta: await unpackMeta(l.meta) };
+          if (l.type === "scatter") {
+            if (l.color.mode === "palette") {
+              layer.colorIdx = await unpackBuffer(l.color.idx);
+            }
+            if (l.radius.mode === "array") {
+              layer.radii = await unpackBuffer(l.radius.r);
+            }
+          }
+          panel.layers.push(layer);
+        } else if (l.type === "heatmap") {
+          const values = await unpackBuffer(l.values);
+          // Pre-render offscreen pixel bitmap for ultra-fast zoom/pan
+          const off = document.createElement("canvas");
+          off.width = l.cols;
+          off.height = l.rows;
+          const octx = off.getContext("2d");
+          const img = octx.createImageData(l.cols, l.rows);
+          const span = (l.vmax - l.vmin) || 1;
+          const lutRgb = l.lut.map(h => [
+            parseInt(h.slice(1, 3), 16),
+            parseInt(h.slice(3, 5), 16),
+            parseInt(h.slice(5, 7), 16),
+          ]);
+          const aByte = Math.round((l.alpha ?? 1) * 255);
+          for (let r = 0; r < l.rows; r++) {
+            for (let c = 0; c < l.cols; c++) {
+              const v = values[r * l.cols + c];
+              const pOff = (r * l.cols + c) * 4;
+              if (!Number.isFinite(v)) {
+                img.data[pOff + 3] = 0;
+              } else {
+                const t = Math.max(0, Math.min(1, (v - l.vmin) / span));
+                const rgb = lutRgb[Math.min(lutRgb.length - 1, Math.round(t * (lutRgb.length - 1)))];
+                img.data[pOff] = rgb[0];
+                img.data[pOff + 1] = rgb[1];
+                img.data[pOff + 2] = rgb[2];
+                img.data[pOff + 3] = aByte;
+              }
+            }
+          }
+          octx.putImageData(img, 0, 0);
+          panel.layers.push({ ...l, values, offscreen: off });
+        } else {
+          panel.layers.push(l);
+        }
+      }
+      panel.grid = buildSpatialGrid(panel);
+      state.panels.push(panel);
+    }
+
+    buildLegend();
+    buildProvenance();
+    resizeCanvas();
+    statPointsEl.textContent = `${SCENE.total_points.toLocaleString()} pts`;
+    statRenderEl.textContent = SCENE.total_points > SCENE.lod_threshold ? "LOD 60fps Canvas" : "Full Canvas";
+    requestRender();
+  }
+
+  // ---- Legend & Provenance UI --------------------------------------------
+  function buildLegend() {
+    legendBar.innerHTML = "";
+    const seen = new Map();
+    for (const p of state.panels) {
+      for (const l of p.layers) {
+        if (!l.label || l.type === "heatmap" || l.has_label === false) continue;
+        const key = l.label;
+        if (!seen.has(key)) {
+          const swatch = l.swatch || l.color?.hex || l.color || l.fill || "#0072b2";
+          seen.set(key, swatch);
+        }
+      }
+    }
+    if (seen.size <= 1) {
+      legendBar.classList.add("empty");
+      return;
+    }
+    legendBar.classList.remove("empty");
+    for (const [label, color] of seen.entries()) {
+      const chip = document.createElement("button");
+      chip.className = "legend-chip";
+      chip.type = "button";
+      chip.innerHTML = `<span class="legend-dot" style="background:${color}"></span><span>${escapeHtml(label)}</span>`;
+      chip.title = "Click to toggle series visibility";
+      chip.addEventListener("click", () => {
+        if (state.hiddenSeries.has(label)) {
+          state.hiddenSeries.delete(label);
+          chip.classList.remove("hidden");
+        } else {
+          state.hiddenSeries.add(label);
+          chip.classList.add("hidden");
+        }
+        requestRender();
+      });
+      legendBar.appendChild(chip);
+    }
+  }
+
+  function buildProvenance() {
+    const tbl = document.getElementById("prov-table");
+    const rows = [
+      ["Figure stem", SCENE.stem],
+      ["Panels", String(SCENE.panels.length)],
+      ["Data elements", SCENE.total_points.toLocaleString()],
+      ["Authored size", `${SCENE.figsize_in[0]} × ${SCENE.figsize_in[1]} in`],
+      ["Generated", SCENE.created_utc],
+    ];
+    if (SCENE.dropped_nonfinite > 0) {
+      rows.push(["Non-finite skipped", SCENE.dropped_nonfinite.toLocaleString()]);
+    }
+    if (SCENE.notes) rows.push(["Notes", SCENE.notes]);
+    for (const [k, v] of Object.entries(SCENE.metadata || {})) {
+      rows.push([k, String(v)]);
+    }
+    tbl.innerHTML = rows.map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v)}</td></tr>`).join("");
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]));
+  }
+
+  // ---- Layout & Coordinate Mapping ---------------------------------------
+  function computePanelRects() {
+    const W = state.canvasW, H = state.canvasH;
+    const padL = 62, padR = 24, padT = 34, padB = 46;
+    overlaysEl.innerHTML = "";
+
+    if (state.maximizedPanelIdx !== null) {
+      const p = state.panels[state.maximizedPanelIdx];
+      p.rect = { x: padL, y: padT, w: Math.max(80, W - padL - padR), h: Math.max(80, H - padT - padB) };
+      addPanelOverlayButton(p, state.maximizedPanelIdx, true);
+      return;
+    }
+
+    if (state.panels.length === 1) {
+      const p = state.panels[0];
+      const extraR = state.colorbars.length ? 76 : padR;
+      p.rect = { x: padL, y: padT, w: Math.max(80, W - padL - extraR), h: Math.max(80, H - padT - padB) };
+      return;
+    }
+
+    // Preserve matplotlib normalized figure bounding boxes cleanly with inner margins
+    const availW = Math.max(120, W - 28);
+    const availH = Math.max(120, H - 28);
+    // Compute bounding hull of all panels + colorbars to maximize viewport fill
+    let minX = 1, maxX = 0, minY = 1, maxY = 0;
+    for (const p of state.panels) {
+      minX = Math.min(minX, p.bbox[0]);
+      maxX = Math.max(maxX, p.bbox[0] + p.bbox[2]);
+      minY = Math.min(minY, p.bbox[1]);
+      maxY = Math.max(maxY, p.bbox[1] + p.bbox[3]);
+    }
+    for (const cb of state.colorbars) {
+      minX = Math.min(minX, cb.bbox[0]);
+      maxX = Math.max(maxX, cb.bbox[0] + cb.bbox[2]);
+      minY = Math.min(minY, cb.bbox[1]);
+      maxY = Math.max(maxY, cb.bbox[1] + cb.bbox[3]);
+    }
+    const spanX = Math.max(0.1, maxX - minX);
+    const spanY = Math.max(0.1, maxY - minY);
+    const innerX = padL;
+    const innerY = padT;
+    const innerW = Math.max(120, availW - padL - 20);
+    const innerH = Math.max(120, availH - padT - padB);
+
+    state.panels.forEach((p, idx) => {
+      const nx = (p.bbox[0] - minX) / spanX;
+      const ny = 1 - ((p.bbox[1] + p.bbox[3] - minY) / spanY);
+      const nw = p.bbox[2] / spanX;
+      const nh = p.bbox[3] / spanY;
+      p.rect = {
+        x: Math.round(innerX + nx * innerW),
+        y: Math.round(innerY + ny * innerH),
+        w: Math.max(60, Math.round(nw * innerW)),
+        h: Math.max(60, Math.round(nh * innerH)),
+      };
+      addPanelOverlayButton(p, idx, false);
+    });
+    state.colorbars.forEach(cb => {
+      const nx = (cb.bbox[0] - minX) / spanX;
+      const ny = 1 - ((cb.bbox[1] + cb.bbox[3] - minY) / spanY);
+      const nw = cb.bbox[2] / spanX;
+      const nh = cb.bbox[3] / spanY;
+      cb.rect = {
+        x: Math.round(innerX + nx * innerW),
+        y: Math.round(innerY + ny * innerH),
+        w: Math.max(12, Math.round(nw * innerW)),
+        h: Math.max(12, Math.round(nh * innerH)),
+      };
+    });
+  }
+
+  function addPanelOverlayButton(panel, idx, isMax) {
+    const btn = document.createElement("button");
+    btn.className = "panel-max-btn";
+    btn.type = "button";
+    btn.textContent = isMax ? "⤡" : "⤢";
+    btn.title = isMax ? "Restore multi-panel view (Esc)" : `Expand Panel ${panel.letter}`;
+    btn.style.left = `${panel.rect.x + panel.rect.w - 26}px`;
+    btn.style.top = `${Math.max(4, panel.rect.y - 26)}px`;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      state.maximizedPanelIdx = isMax ? null : idx;
+      state.activePanelIdx = idx;
+      computePanelRects();
+      requestRender();
+    });
+    overlaysEl.appendChild(btn);
+  }
+
+  function dataToScreenX(panel, sxVal) {
+    const s0 = toScale(panel.xlim[0], panel.xscale);
+    const s1 = toScale(panel.xlim[1], panel.xscale);
+    return panel.rect.x + ((sxVal - s0) / ((s1 - s0) || 1)) * panel.rect.w;
+  }
+  function dataToScreenY(panel, syVal) {
+    const s0 = toScale(panel.ylim[0], panel.yscale);
+    const s1 = toScale(panel.ylim[1], panel.yscale);
+    return panel.rect.y + panel.rect.h - ((syVal - s0) / ((s1 - s0) || 1)) * panel.rect.h;
+  }
+  function screenToScaleX(panel, px) {
+    const s0 = toScale(panel.xlim[0], panel.xscale);
+    const s1 = toScale(panel.xlim[1], panel.xscale);
+    return s0 + ((px - panel.rect.x) / (panel.rect.w || 1)) * (s1 - s0);
+  }
+  function screenToScaleY(panel, py) {
+    const s0 = toScale(panel.ylim[0], panel.yscale);
+    const s1 = toScale(panel.ylim[1], panel.yscale);
+    return s0 + ((panel.rect.y + panel.rect.h - py) / (panel.rect.h || 1)) * (s1 - s0);
+  }
+
+  // ---- Rendering Engine (HiDPI + Adaptive LOD) ---------------------------
+  let rafId = null;
+  function requestRender() {
+    if (rafId !== null) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      renderAll();
+    });
+  }
+
+  function visiblePanels() {
+    if (state.maximizedPanelIdx !== null) return [[state.maximizedPanelIdx, state.panels[state.maximizedPanelIdx]]];
+    return state.panels.map((p, i) => [i, p]);
+  }
+
+  function renderAll() {
+    const W = state.canvasW, H = state.canvasH;
+    ctx.save();
+    ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+    ctx.fillStyle = themeColor("--canvas-bg");
+    ctx.fillRect(0, 0, W, H);
+
+    const axisColor = themeColor("--axis-color");
+    const gridColor = themeColor("--grid-color");
+    const textColor = themeColor("--text");
+    const accentColor = themeColor("--accent");
+    const highlightColor = themeColor("--highlight");
+    const pinColor = themeColor("--pin");
+    const crosshairColor = themeColor("--crosshair");
+
+    for (const [pIdx, p] of visiblePanels()) {
+      const r = p.rect;
+      const sx0 = toScale(p.xlim[0], p.xscale), sx1 = toScale(p.xlim[1], p.xscale);
+      const sy0 = toScale(p.ylim[0], p.yscale), sy1 = toScale(p.ylim[1], p.yscale);
+      const invDx = r.w / ((sx1 - sx0) || 1);
+      const invDy = r.h / ((sy1 - sy0) || 1);
+      const xMinS = Math.min(sx0, sx1), xMaxS = Math.max(sx0, sx1);
+      const yMinS = Math.min(sy0, sy1), yMaxS = Math.max(sy0, sy1);
+
+      // Compute ticks
+      const xTicks = p.xticks
+        ? p.xticks.pos.map((val, i) => ({ val, label: p.xticks.labels[i] })).filter(t => {
+            const s = toScale(t.val, p.xscale); return s >= xMinS - 1e-6 && s <= xMaxS + 1e-6;
+          })
+        : niceTicks(p.xlim[0], p.xlim[1], Math.max(3, Math.floor(r.w / 85)), p.xscale);
+      const yTicks = p.yticks
+        ? p.yticks.pos.map((val, i) => ({ val, label: p.yticks.labels[i] })).filter(t => {
+            const s = toScale(t.val, p.yscale); return s >= yMinS - 1e-6 && s <= yMaxS + 1e-6;
+          })
+        : niceTicks(p.ylim[0], p.ylim[1], Math.max(3, Math.floor(r.h / 55)), p.yscale);
+
+      // Subtle gridlines
+      ctx.strokeStyle = gridColor;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const t of xTicks) {
+        const px = Math.round(r.x + (toScale(t.val, p.xscale) - sx0) * invDx) + 0.5;
+        ctx.moveTo(px, r.y); ctx.lineTo(px, r.y + r.h);
+      }
+      for (const t of yTicks) {
+        const py = Math.round(r.y + r.h - (toScale(t.val, p.yscale) - sy0) * invDy) + 0.5;
+        ctx.moveTo(r.x, py); ctx.lineTo(r.x + r.w, py);
+      }
+      ctx.stroke();
+
+      // Clip data region
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(r.x, r.y, r.w, r.h);
+      ctx.clip();
+
+      // Reference lines (axhline / axvline)
+      for (const rl of p.reflines) {
+        ctx.save();
+        ctx.strokeStyle = rl.color;
+        ctx.globalAlpha = rl.alpha;
+        ctx.lineWidth = rl.lw;
+        if (rl.ls === "dashed") ctx.setLineDash([5, 4]);
+        else if (rl.ls === "dotted") ctx.setLineDash([2, 3]);
+        else if (rl.ls === "dashdot") ctx.setLineDash([6, 3, 2, 3]);
+        ctx.beginPath();
+        if (rl.orient === "h") {
+          const py = r.y + r.h - (toScale(rl.value, p.yscale) - sy0) * invDy;
+          ctx.moveTo(r.x, py); ctx.lineTo(r.x + r.w, py);
+        } else {
+          const px = r.x + (toScale(rl.value, p.xscale) - sx0) * invDx;
+          ctx.moveTo(px, r.y); ctx.lineTo(px, r.y + r.h);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Draw each layer
+      for (let li = 0; li < p.layers.length; li++) {
+        const l = p.layers[li];
+        if (l.label && state.hiddenSeries.has(l.label)) continue;
+
+        if (l.type === "heatmap") {
+          const e = l.extent; // [xmin, xmax, ymin, ymax]
+          const xA = r.x + (toScale(e[0], p.xscale) - sx0) * invDx;
+          const xB = r.x + (toScale(e[1], p.xscale) - sx0) * invDx;
+          const yA = r.y + r.h - (toScale(e[2], p.yscale) - sy0) * invDy;
+          const yB = r.y + r.h - (toScale(e[3], p.yscale) - sy0) * invDy;
+          const dx0 = Math.min(xA, xB), dw = Math.abs(xB - xA);
+          const dy0 = Math.min(yA, yB), dh = Math.abs(yB - yA);
+          ctx.save();
+          ctx.imageSmoothingEnabled = false;
+          if (l.origin === "lower") {
+            ctx.translate(dx0, dy0 + dh);
+            ctx.scale(1, -1);
+            ctx.drawImage(l.offscreen, 0, 0, dw, dh);
+          } else {
+            ctx.drawImage(l.offscreen, dx0, dy0, dw, dh);
+          }
+          ctx.restore();
+        } else if (l.type === "polygon") {
+          ctx.save();
+          for (const poly of l.polygons) {
+            const pxArr = poly[0], pyArr = poly[1];
+            ctx.beginPath();
+            for (let k = 0; k < pxArr.length; k++) {
+              const px = r.x + (toScale(pxArr[k], p.xscale) - sx0) * invDx;
+              const py = r.y + r.h - (toScale(pyArr[k], p.yscale) - sy0) * invDy;
+              if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+            if (l.fill_alpha > 0) {
+              ctx.fillStyle = l.fill;
+              ctx.globalAlpha = l.fill_alpha;
+              ctx.fill();
+            }
+            if (l.stroke_alpha > 0) {
+              ctx.strokeStyle = l.stroke;
+              ctx.globalAlpha = l.stroke_alpha;
+              ctx.lineWidth = 1;
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        } else if (l.type === "bar") {
+          for (let bi = 0; bi < l.bars.length; bi++) {
+            const b = l.bars[bi];
+            const px0 = r.x + (toScale(b.x, p.xscale) - sx0) * invDx;
+            const px1 = r.x + (toScale(b.x + b.w, p.xscale) - sx0) * invDx;
+            const py0 = r.y + r.h - (toScale(b.y, p.yscale) - sy0) * invDy;
+            const py1 = r.y + r.h - (toScale(b.y + b.h, p.yscale) - sy0) * invDy;
+            const rx = Math.min(px0, px1), ry = Math.min(py0, py1);
+            const rw = Math.max(1, Math.abs(px1 - px0)), rh = Math.max(1, Math.abs(py1 - py0));
+            ctx.save();
+            ctx.fillStyle = b.fill;
+            ctx.globalAlpha = b.alpha;
+            ctx.fillRect(rx, ry, rw, rh);
+            if (b.stroke_alpha > 0) {
+              ctx.strokeStyle = b.stroke;
+              ctx.globalAlpha = b.stroke_alpha;
+              ctx.lineWidth = 1;
+              ctx.strokeRect(rx, ry, rw, rh);
+            }
+            ctx.restore();
+          }
+        } else if (l.type === "line") {
+          const sx = l.sx, sy = l.sy, n = l.n;
+          ctx.save();
+          ctx.strokeStyle = l.color;
+          ctx.fillStyle = l.color;
+          ctx.globalAlpha = l.alpha;
+          ctx.lineWidth = l.lw;
+          if (l.ls === "dashed") ctx.setLineDash([6, 4]);
+          else if (l.ls === "dotted") ctx.setLineDash([2, 3]);
+          else if (l.ls === "dashdot") ctx.setLineDash([6, 3, 2, 3]);
+          if (l.ls !== "none" && n > 1) {
+            ctx.beginPath();
+            const stride = (state.interacting && n > SCENE.lod_threshold) ? Math.max(1, Math.floor(n / 15000)) : 1;
+            for (let i = 0; i < n; i += stride) {
+              const px = r.x + (sx[i] - sx0) * invDx;
+              const py = r.y + r.h - (sy[i] - sy0) * invDy;
+              if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+          }
+          if (l.marker !== "none" && n <= 20000) {
+            ctx.setLineDash([]);
+            const rad = Math.max(2, Math.min(6, l.ms * 0.55));
+            for (let i = 0; i < n; i++) {
+              const px = r.x + (sx[i] - sx0) * invDx;
+              const py = r.y + r.h - (sy[i] - sy0) * invDy;
+              if (px < r.x - 6 || px > r.x + r.w + 6 || py < r.y - 6 || py > r.y + r.h + 6) continue;
+              ctx.beginPath();
+              ctx.arc(px, py, rad, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          }
+          ctx.restore();
+        } else if (l.type === "scatter") {
+          const sx = l.sx, sy = l.sy, n = l.n;
+          const stride = (state.interacting && n > SCENE.lod_threshold)
+            ? Math.max(1, Math.floor(n / 20000))
+            : 1;
+          const singleR = l.radius.mode === "single" ? l.radius.r : null;
+          const radii = l.radii;
+          const origXSpan = Math.abs(toScale(p.origXlim[1], p.xscale) - toScale(p.origXlim[0], p.xscale)) || 1;
+          const zoomLevel = origXSpan / (Math.abs(sx1 - sx0) || 1);
+          const fastRect = n > 15000 && zoomLevel < 3.0 && (singleR === null || singleR <= 3.2) && !l.hollow;
+          ctx.save();
+          ctx.globalAlpha = l.color.alpha ?? 0.85;
+
+          if (l.color.mode === "single") {
+            ctx.fillStyle = l.color.hex;
+            ctx.strokeStyle = l.color.hex;
+            if (fastRect) {
+              const d = (singleR || 2.2) * 1.75;
+              const half = d * 0.5;
+              for (let i = 0; i < n; i += stride) {
+                const vx = sx[i], vy = sy[i];
+                if (vx < xMinS || vx > xMaxS || vy < yMinS || vy > yMaxS) continue;
+                const px = r.x + (vx - sx0) * invDx;
+                const py = r.y + r.h - (vy - sy0) * invDy;
+                ctx.fillRect(px - half, py - half, d, d);
+              }
+            } else {
+              ctx.beginPath();
+              for (let i = 0; i < n; i += stride) {
+                const vx = sx[i], vy = sy[i];
+                if (vx < xMinS || vx > xMaxS || vy < yMinS || vy > yMaxS) continue;
+                const px = r.x + (vx - sx0) * invDx;
+                const py = r.y + r.h - (vy - sy0) * invDy;
+                const rad = singleR !== null ? singleR : radii[i];
+                ctx.moveTo(px + rad, py);
+                ctx.arc(px, py, rad, 0, Math.PI * 2);
+              }
+              if (l.hollow) { ctx.lineWidth = 1.2; ctx.stroke(); } else { ctx.fill(); }
+            }
+          } else {
+            // Palette-batched rendering: minimizes fillStyle switches!
+            const pal = l.color.palette;
+            const cIdx = l.colorIdx;
+            if (pal.length <= 32) {
+              for (let ci = 0; ci < pal.length; ci++) {
+                ctx.fillStyle = pal[ci];
+                ctx.strokeStyle = pal[ci];
+                if (fastRect) {
+                  const d = (singleR || 2.2) * 1.75;
+                  const half = d * 0.5;
+                  for (let i = 0; i < n; i += stride) {
+                    if (cIdx[i] !== ci) continue;
+                    const vx = sx[i], vy = sy[i];
+                    if (vx < xMinS || vx > xMaxS || vy < yMinS || vy > yMaxS) continue;
+                    ctx.fillRect(r.x + (vx - sx0) * invDx - half, r.y + r.h - (vy - sy0) * invDy - half, d, d);
+                  }
+                } else {
+                  ctx.beginPath();
+                  for (let i = 0; i < n; i += stride) {
+                    if (cIdx[i] !== ci) continue;
+                    const vx = sx[i], vy = sy[i];
+                    if (vx < xMinS || vx > xMaxS || vy < yMinS || vy > yMaxS) continue;
+                    const px = r.x + (vx - sx0) * invDx;
+                    const py = r.y + r.h - (vy - sy0) * invDy;
+                    const rad = singleR !== null ? singleR : radii[i];
+                    ctx.moveTo(px + rad, py);
+                    ctx.arc(px, py, rad, 0, Math.PI * 2);
+                  }
+                  if (l.hollow) { ctx.lineWidth = 1.2; ctx.stroke(); } else { ctx.fill(); }
+                }
+              }
+            } else {
+              // Continuous colormap (many colors)
+              let lastCi = -1;
+              const d = (singleR || 2.4) * 1.85;
+              const half = d * 0.5;
+              for (let i = 0; i < n; i += stride) {
+                const vx = sx[i], vy = sy[i];
+                if (vx < xMinS || vx > xMaxS || vy < yMinS || vy > yMaxS) continue;
+                const ci = cIdx[i];
+                if (ci !== lastCi) { ctx.fillStyle = pal[ci]; lastCi = ci; }
+                const px = r.x + (vx - sx0) * invDx;
+                const py = r.y + r.h - (vy - sy0) * invDy;
+                if (fastRect) {
+                  ctx.fillRect(px - half, py - half, d, d);
+                } else {
+                  const rad = singleR !== null ? singleR : radii[i];
+                  ctx.beginPath();
+                  ctx.arc(px, py, rad, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+              }
+            }
+          }
+          ctx.restore();
+        }
+      }
+
+      // Draw panel text annotations
+      for (const t of p.texts) {
+        let px, py;
+        if (t.coord === "axes") {
+          px = r.x + t.x * r.w;
+          py = r.y + (1 - t.y) * r.h;
+        } else {
+          const svx = toScale(t.x, p.xscale), svy = toScale(t.y, p.yscale);
+          if (svx < xMinS || svx > xMaxS || svy < yMinS || svy > yMaxS) continue;
+          px = r.x + (svx - sx0) * invDx;
+          py = r.y + r.h - (svy - sy0) * invDy;
+        }
+        ctx.save();
+        const fontPx = Math.max(10, Math.min(16, Math.round(t.size * 1.45)));
+        ctx.font = `${t.italic ? "italic " : ""}${t.bold ? "700 " : ""}${fontPx}px Arial, Helvetica, sans-serif`;
+        ctx.fillStyle = state.theme === "dark" ? textColor : t.color;
+        ctx.globalAlpha = t.alpha;
+        ctx.textAlign = t.ha === "right" ? "right" : (t.ha === "center" ? "center" : "left");
+        ctx.textBaseline = t.va === "top" ? "top" : (t.va === "bottom" ? "bottom" : "middle");
+        ctx.fillText(t.text, px, py);
+        ctx.restore();
+      }
+
+      // Highlight search matches
+      if (state.searchMatches.length > 0) {
+        ctx.save();
+        ctx.strokeStyle = highlightColor;
+        ctx.lineWidth = 2;
+        for (const m of state.searchMatches) {
+          if (m.panelIdx !== pIdx) continue;
+          const l = p.layers[m.layerIdx];
+          if (!l || l.label && state.hiddenSeries.has(l.label)) continue;
+          const px = r.x + (l.sx[m.pointIdx] - sx0) * invDx;
+          const py = r.y + r.h - (l.sy[m.pointIdx] - sy0) * invDy;
+          if (px < r.x - 10 || px > r.x + r.w + 10 || py < r.y - 10 || py > r.y + r.h + 10) continue;
+          ctx.beginPath();
+          ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Highlight pinned points
+      for (const pin of state.pins) {
+        if (pin.panelIdx !== pIdx) continue;
+        const px = r.x + (toScale(pin.x, p.xscale) - sx0) * invDx;
+        const py = r.y + r.h - (toScale(pin.y, p.yscale) - sy0) * invDy;
+        if (px < r.x - 10 || px > r.x + r.w + 10 || py < r.y - 10 || py > r.y + r.h + 10) continue;
+        ctx.save();
+        ctx.strokeStyle = pinColor;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(px, py, 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Highlight hovered & selected datum with crosshair
+      const drawFocus = (item, isSelected) => {
+        if (!item || item.panelIdx !== pIdx) return;
+        const px = r.x + (toScale(item.x, p.xscale) - sx0) * invDx;
+        const py = r.y + r.h - (toScale(item.y, p.yscale) - sy0) * invDy;
+        if (px < r.x - 10 || px > r.x + r.w + 10 || py < r.y - 10 || py > r.y + r.h + 10) return;
+        ctx.save();
+        if (isSelected) {
+          ctx.strokeStyle = crosshairColor;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(px, r.y); ctx.lineTo(px, r.y + r.h);
+          ctx.moveTo(r.x, py); ctx.lineTo(r.x + r.w, py);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        if (item.kind === "bar") {
+          const b = p.layers[item.layerIdx].bars[item.pointIdx];
+          const bx0 = r.x + (toScale(b.x, p.xscale) - sx0) * invDx;
+          const bx1 = r.x + (toScale(b.x + b.w, p.xscale) - sx0) * invDx;
+          const by0 = r.y + r.h - (toScale(b.y, p.yscale) - sy0) * invDy;
+          const by1 = r.y + r.h - (toScale(b.y + b.h, p.yscale) - sy0) * invDy;
+          ctx.strokeStyle = isSelected ? highlightColor : accentColor;
+          ctx.lineWidth = 2.4;
+          ctx.strokeRect(Math.min(bx0, bx1), Math.min(by0, by1), Math.abs(bx1 - bx0), Math.abs(by1 - by0));
+        } else {
+          ctx.fillStyle = item.color || accentColor;
+          ctx.strokeStyle = isSelected ? highlightColor : textColor;
+          ctx.lineWidth = isSelected ? 2.6 : 1.8;
+          ctx.beginPath();
+          ctx.arc(px, py, isSelected ? 6.5 : 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+      drawFocus(state.hovered, false);
+      drawFocus(state.selected, true);
+
+      // Active Box-Zoom overlay
+      if (state.boxRect && state.boxRect.panelIdx === pIdx) {
+        const b = state.boxRect;
+        ctx.save();
+        ctx.fillStyle = themeColor("--accent-soft");
+        ctx.strokeStyle = accentColor;
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 3]);
+        ctx.fillRect(b.x, b.y, b.w, b.h);
+        ctx.strokeRect(b.x, b.y, b.w, b.h);
+        ctx.restore();
+      }
+
+      ctx.restore(); // end clip
+
+      // Draw L-spines (bottom & left) + active panel subtle accent
+      ctx.strokeStyle = (pIdx === state.activePanelIdx && state.panels.length > 1) ? accentColor : axisColor;
+      ctx.lineWidth = (pIdx === state.activePanelIdx && state.panels.length > 1) ? 1.5 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(r.x, r.y); ctx.lineTo(r.x, r.y + r.h); ctx.lineTo(r.x + r.w, r.y + r.h);
+      ctx.stroke();
+
+      // Tick marks & labels
+      ctx.fillStyle = axisColor;
+      ctx.strokeStyle = axisColor;
+      ctx.lineWidth = 1;
+      ctx.font = "11px Arial, Helvetica, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      for (const t of xTicks) {
+        const px = r.x + (toScale(t.val, p.xscale) - sx0) * invDx;
+        if (px < r.x - 2 || px > r.x + r.w + 2) continue;
+        ctx.beginPath(); ctx.moveTo(px, r.y + r.h); ctx.lineTo(px, r.y + r.h + 4); ctx.stroke();
+        ctx.fillText(t.label, px, r.y + r.h + 6);
+      }
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      for (const t of yTicks) {
+        const py = r.y + r.h - (toScale(t.val, p.yscale) - sy0) * invDy;
+        if (py < r.y - 2 || py > r.y + r.h + 2) continue;
+        ctx.beginPath(); ctx.moveTo(r.x - 4, py); ctx.lineTo(r.x, py); ctx.stroke();
+        ctx.fillText(t.label, r.x - 7, py);
+      }
+
+      // Axis labels & panel title
+      ctx.fillStyle = textColor;
+      ctx.font = "600 12px Arial, Helvetica, sans-serif";
+      if (p.xlabel) {
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText(p.xlabel, r.x + r.w / 2, r.y + r.h + 23);
+      }
+      if (p.ylabel) {
+        ctx.save();
+        ctx.translate(r.x - 44, r.y + r.h / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        ctx.fillText(p.ylabel, 0, 0);
+        ctx.restore();
+      }
+      if (p.title || state.panels.length > 1) {
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        ctx.font = "700 12.5px Arial, Helvetica, sans-serif";
+        const heading = state.panels.length > 1 ? `${p.letter}. ${p.title || ""}`.trim() : p.title;
+        ctx.fillText(heading, r.x, r.y - 7);
+      }
+    }
+
+    // Draw Colorbars (when not maximized)
+    if (state.maximizedPanelIdx === null) {
+      for (const cb of state.colorbars) {
+        const r = cb.rect || (state.panels.length === 1 ? {
+          x: state.panels[0].rect.x + state.panels[0].rect.w + 16,
+          y: state.panels[0].rect.y,
+          w: 14,
+          h: state.panels[0].rect.h,
+        } : null);
+        if (!r) continue;
+        const grad = cb.orientation === "vertical"
+          ? ctx.createLinearGradient(0, r.y + r.h, 0, r.y)
+          : ctx.createLinearGradient(r.x, 0, r.x + r.w, 0);
+        cb.ramp.forEach((hex, idx) => grad.addColorStop(idx / Math.max(1, cb.ramp.length - 1), hex));
+        ctx.fillStyle = grad;
+        ctx.fillRect(r.x, r.y, r.w, r.h);
+        ctx.strokeStyle = axisColor;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(r.x, r.y, r.w, r.h);
+        ctx.fillStyle = axisColor;
+        ctx.font = "10.5px Arial, Helvetica, sans-serif";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(fmtNum(cb.vmax), r.x + r.w + 5, r.y + 4);
+        ctx.fillText(fmtNum(cb.vmin), r.x + r.w + 5, r.y + r.h - 4);
+        if (cb.label) {
+          ctx.save();
+          ctx.translate(r.x + r.w + 36, r.y + r.h / 2);
+          ctx.rotate(-Math.PI / 2);
+          ctx.textAlign = "center";
+          ctx.fillText(cb.label, 0, 0);
+          ctx.restore();
+        }
+      }
+    }
+
+    ctx.restore();
+    updateZoomBadge();
+  }
+
+  function updateZoomBadge() {
+    const p = state.panels[state.activePanelIdx];
+    if (!p) return;
+    const origSpan = Math.abs(toScale(p.origXlim[1], p.xscale) - toScale(p.origXlim[0], p.xscale)) || 1;
+    const curSpan = Math.abs(toScale(p.xlim[1], p.xscale) - toScale(p.xlim[0], p.xscale)) || 1;
+    const z = origSpan / curSpan;
+    statZoomEl.textContent = z >= 10 ? `${Math.round(z)}×` : `${z.toFixed(1)}×`;
+    panelTagEl.textContent = `Panel ${p.letter}`;
+  }
+
+  // ---- O(1) Hit Testing (Scatter + Line + Bar + Heatmap) ------------------
+  function panelAt(mx, my) {
+    for (const [idx, p] of visiblePanels()) {
+      const r = p.rect;
+      if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) return idx;
+    }
+    return -1;
+  }
+
+  function buildDatumRecord(panelIdx, layerIdx, pointIdx) {
+    const p = state.panels[panelIdx];
+    const l = p.layers[layerIdx];
+    const fields = {};
+    let label = "";
+    if (l.meta) {
+      for (const col of Object.keys(l.meta)) {
+        fields[col] = getMetaVal(l.meta, col, pointIdx);
+      }
+      if (l.label_col && fields[l.label_col] !== undefined && String(fields[l.label_col]).trim() !== "") {
+        label = String(fields[l.label_col]);
+      }
+    }
+    let color = l.swatch || l.color?.hex || l.color || "#0072b2";
+    if (l.type === "scatter" && l.color.mode === "palette") {
+      color = l.color.palette[l.colorIdx[pointIdx]];
+    }
+    return {
+      panelIdx,
+      kind: l.type,
+      layerIdx,
+      pointIdx,
+      series: l.label,
+      x: l.x[pointIdx],
+      y: l.y[pointIdx],
+      color,
+      label: label || `${l.label} #${pointIdx + 1}`,
+      fields,
+    };
+  }
+
+  function hitTest(mx, my) {
+    const pIdx = panelAt(mx, my);
+    if (pIdx < 0) return null;
+    const p = state.panels[pIdx];
+    const r = p.rect;
+    const sx0 = toScale(p.xlim[0], p.xscale), sx1 = toScale(p.xlim[1], p.xscale);
+    const sy0 = toScale(p.ylim[0], p.yscale), sy1 = toScale(p.ylim[1], p.yscale);
+    const invDx = r.w / ((sx1 - sx0) || 1);
+    const invDy = r.h / ((sy1 - sy0) || 1);
+
+    // 1. O(1) Spatial Grid hit test for scatter & line points
+    if (p.grid) {
+      const g = p.grid;
+      const radiusPx = 12;
+      const sLeft = screenToScaleX(p, mx - radiusPx);
+      const sRight = screenToScaleX(p, mx + radiusPx);
+      const sTop = screenToScaleY(p, my - radiusPx);
+      const sBot = screenToScaleY(p, my + radiusPx);
+      const qx0 = Math.min(sLeft, sRight), qx1 = Math.max(sLeft, sRight);
+      const qy0 = Math.min(sTop, sBot), qy1 = Math.max(sTop, sBot);
+
+      const cx0 = Math.max(0, Math.min(GRID_N - 1, Math.floor(((qx0 - g.xmin) / g.dx) * GRID_N)));
+      const cx1 = Math.max(0, Math.min(GRID_N - 1, Math.floor(((qx1 - g.xmin) / g.dx) * GRID_N)));
+      const cy0 = Math.max(0, Math.min(GRID_N - 1, Math.floor(((qy0 - g.ymin) / g.dy) * GRID_N)));
+      const cy1 = Math.max(0, Math.min(GRID_N - 1, Math.floor(((qy1 - g.ymin) / g.dy) * GRID_N)));
+
+      let bestD2 = radiusPx * radiusPx;
+      let bestLi = -1, bestPi = -1;
+      for (let cy = cy0; cy <= cy1; cy++) {
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const cell = cy * GRID_N + cx;
+          const start = g.starts[cell], end = g.starts[cell + 1];
+          // Cap scan inside a single hyper-dense cell so hover never stalls
+          const step = (end - start) > 600 ? Math.floor((end - start) / 600) : 1;
+          for (let k = start; k < end; k += step) {
+            const li = g.ptLayer[k];
+            const l = p.layers[li];
+            if (l.label && state.hiddenSeries.has(l.label)) continue;
+            const pi = g.ptIdx[k];
+            const px = r.x + (l.sx[pi] - sx0) * invDx;
+            const py = r.y + r.h - (l.sy[pi] - sy0) * invDy;
+            const ddx = px - mx, ddy = py - my;
+            const d2 = ddx * ddx + ddy * ddy;
+            if (d2 < bestD2) { bestD2 = d2; bestLi = li; bestPi = pi; }
+          }
+        }
+      }
+      if (bestLi >= 0) return buildDatumRecord(pIdx, bestLi, bestPi);
+    }
+
+    // 2. Bar hit test
+    for (let li = p.layers.length - 1; li >= 0; li--) {
+      const l = p.layers[li];
+      if (l.type !== "bar" || (l.label && state.hiddenSeries.has(l.label))) continue;
+      for (let bi = 0; bi < l.bars.length; bi++) {
+        const b = l.bars[bi];
+        const px0 = r.x + (toScale(b.x, p.xscale) - sx0) * invDx;
+        const px1 = r.x + (toScale(b.x + b.w, p.xscale) - sx0) * invDx;
+        const py0 = r.y + r.h - (toScale(b.y, p.yscale) - sy0) * invDy;
+        const py1 = r.y + r.h - (toScale(b.y + b.h, p.yscale) - sy0) * invDy;
+        if (mx >= Math.min(px0, px1) && mx <= Math.max(px0, px1) && my >= Math.min(py0, py1) && my <= Math.max(py0, py1)) {
+          const fields = { width: b.w, height: b.h, ...(b.meta || {}) };
+          const lbl = (l.label_col && fields[l.label_col]) ? String(fields[l.label_col]) : `${l.label} #${bi + 1}`;
+          return {
+            panelIdx: pIdx, kind: "bar", layerIdx: li, pointIdx: bi, series: l.label,
+            x: b.x + b.w / 2, y: b.y + b.h, color: b.fill, label: lbl, fields,
+          };
+        }
+      }
+    }
+
+    // 3. Heatmap cell hit test
+    for (let li = p.layers.length - 1; li >= 0; li--) {
+      const l = p.layers[li];
+      if (l.type !== "heatmap") continue;
+      const e = l.extent;
+      const dxVal = fromScale(screenToScaleX(p, mx), p.xscale);
+      const dyVal = fromScale(screenToScaleY(p, my), p.yscale);
+      const xLo = Math.min(e[0], e[1]), xHi = Math.max(e[0], e[1]);
+      const yLo = Math.min(e[2], e[3]), yHi = Math.max(e[2], e[3]);
+      if (dxVal >= xLo && dxVal <= xHi && dyVal >= yLo && dyVal <= yHi) {
+        const col = Math.max(0, Math.min(l.cols - 1, Math.floor(((dxVal - xLo) / ((xHi - xLo) || 1)) * l.cols)));
+        const rawR = Math.floor(((dyVal - yLo) / ((yHi - yLo) || 1)) * l.rows);
+        const row = l.origin === "lower" ? Math.max(0, Math.min(l.rows - 1, rawR)) : Math.max(0, Math.min(l.rows - 1, l.rows - 1 - rawR));
+        const val = l.values[row * l.cols + col];
+        const colName = (p.xticks && p.xticks.labels[col]) ? p.xticks.labels[col] : `col ${col}`;
+        const rowName = (p.yticks && p.yticks.labels[row]) ? p.yticks.labels[row] : `row ${row}`;
+        return {
+          panelIdx: pIdx, kind: "heatmap", layerIdx: li, pointIdx: row * l.cols + col,
+          series: l.label, x: dxVal, y: dyVal, color: themeColor("--accent"),
+          label: `${rowName} × ${colName}`,
+          fields: { row: rowName, column: colName, value: val },
+        };
+      }
+    }
+    return null;
+  }
+
+  // ---- Tooltip & Inspector Rendering -------------------------------------
+  function showTooltip(hit, clientX, clientY) {
+    if (!hit) { tooltipEl.style.display = "none"; return; }
+    const p = state.panels[hit.panelIdx];
+    const xLbl = p.xlabel || "X", yLbl = p.ylabel || "Y";
+    let html = `<div class="tooltip-title"><span class="legend-dot" style="background:${hit.color}"></span><span>${escapeHtml(hit.label)}</span></div>`;
+    if (hit.kind !== "heatmap") {
+      html += `<div class="tooltip-row"><span>${escapeHtml(xLbl)}</span><span class="tooltip-val">${escapeHtml(fmtNum(hit.x))}</span></div>`;
+      html += `<div class="tooltip-row"><span>${escapeHtml(yLbl)}</span><span class="tooltip-val">${escapeHtml(fmtNum(hit.y))}</span></div>`;
+    }
+    let extra = 0;
+    for (const [k, v] of Object.entries(hit.fields || {})) {
+      if (v === "" || v === null || v === undefined) continue;
+      if (extra >= 3) break;
+      html += `<div class="tooltip-row"><span>${escapeHtml(k)}</span><span class="tooltip-val">${escapeHtml(fmtNum(v))}</span></div>`;
+      extra++;
+    }
+    tooltipEl.innerHTML = html;
+    tooltipEl.style.display = "block";
+    const tw = tooltipEl.offsetWidth, th = tooltipEl.offsetHeight;
+    let left = clientX + 14, top = clientY + 14;
+    if (left + tw > window.innerWidth - 10) left = clientX - tw - 14;
+    if (top + th > window.innerHeight - 10) top = clientY - th - 14;
+    tooltipEl.style.left = `${Math.max(8, left)}px`;
+    tooltipEl.style.top = `${Math.max(8, top)}px`;
+  }
+
+  function renderInspector() {
+    const sel = state.selected;
+    if (!sel) {
+      selCoordsBadge.textContent = "";
+      selContentEl.innerHTML = 'Click any dot, bar, line vertex, or heatmap cell to inspect all values and metadata. Hold <b>Shift + Click</b> to pin multiple points for comparison.';
+      return;
+    }
+    const p = state.panels[sel.panelIdx];
+    panelTagEl.textContent = `Panel ${p.letter}`;
+    selCoordsBadge.textContent = sel.kind;
+    const rows = [
+      ["Label", sel.label],
+      ["Series", sel.series],
+      [p.xlabel || "X", fmtNum(sel.x)],
+      [p.ylabel || "Y", fmtNum(sel.y)],
+    ];
+    for (const [k, v] of Object.entries(sel.fields || {})) {
+      rows.push([k, fmtNum(v)]);
+    }
+    const isPinned = state.pins.some(x => x.panelIdx === sel.panelIdx && x.layerIdx === sel.layerIdx && x.pointIdx === sel.pointIdx);
+    selContentEl.innerHTML = `
+      <table class="kv-table">
+        ${rows.map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v)}</td></tr>`).join("")}
+      </table>
+      <div class="action-row">
+        <button class="btn" id="btn-pin-sel" style="font-size:11px">${isPinned ? "Unpin" : "Pin to Compare"}</button>
+        <button class="btn" id="btn-copy-sel" style="font-size:11px">Copy TSV</button>
+      </div>
+    `;
+    document.getElementById("btn-pin-sel").addEventListener("click", () => togglePin(sel));
+    document.getElementById("btn-copy-sel").addEventListener("click", () => {
+      const hdr = rows.map(r => r[0]).join("\t");
+      const vals = rows.map(r => r[1]).join("\t");
+      navigator.clipboard?.writeText(hdr + "\n" + vals).then(() => showToast("Copied row as TSV"));
+    });
+  }
+
+  function togglePin(item) {
+    const idx = state.pins.findIndex(x => x.panelIdx === item.panelIdx && x.layerIdx === item.layerIdx && x.pointIdx === item.pointIdx);
+    if (idx >= 0) state.pins.splice(idx, 1);
+    else if (state.pins.length < 100) state.pins.push(item);
+    else showToast("Pin limit (100) reached");
+    renderPins();
+    renderInspector();
+    requestRender();
+  }
+
+  function renderPins() {
+    const card = document.getElementById("pins-card");
+    const countEl = document.getElementById("pin-count");
+    const tbl = document.getElementById("pin-table");
+    if (state.pins.length === 0) {
+      card.style.display = "none";
+      return;
+    }
+    card.style.display = "block";
+    countEl.textContent = String(state.pins.length);
+    const extraKeys = [];
+    for (const pin of state.pins) {
+      for (const k of Object.keys(pin.fields || {})) {
+        if (!extraKeys.includes(k) && extraKeys.length < 4) extraKeys.push(k);
+      }
+    }
+    const head = `<tr><th>Label</th><th>X</th><th>Y</th>${extraKeys.map(k => `<th>${escapeHtml(k)}</th>`).join("")}</tr>`;
+    const body = state.pins.map((pin, idx) => `
+      <tr data-pin="${idx}">
+        <td>${escapeHtml(pin.label)}</td>
+        <td>${escapeHtml(fmtNum(pin.x))}</td>
+        <td>${escapeHtml(fmtNum(pin.y))}</td>
+        ${extraKeys.map(k => `<td>${escapeHtml(fmtNum(pin.fields?.[k] ?? ""))}</td>`).join("")}
+      </tr>
+    `).join("");
+    tbl.innerHTML = `<thead>${head}</thead><tbody>${body}</tbody>`;
+    tbl.querySelectorAll("tbody tr").forEach(tr => {
+      tr.addEventListener("click", () => {
+        const pin = state.pins[Number(tr.dataset.pin)];
+        state.selected = pin;
+        state.activePanelIdx = pin.panelIdx;
+        renderInspector();
+        requestRender();
+      });
+    });
+  }
+
+  // ---- Zoom & Pan with Shared-Axis Sync + LOD Settle ----------------------
+  function markInteracting() {
+    state.interacting = true;
+    clearTimeout(state.settleTimer);
+    state.settleTimer = setTimeout(() => {
+      state.interacting = false;
+      requestRender();
+    }, 90);
+  }
+
+  function applyXlim(panel, newXlim) {
+    panel.xlim = [newXlim[0], newXlim[1]];
+    if (panel.sharex) {
+      for (const other of state.panels) {
+        if (other !== panel && other.sharex === panel.sharex) {
+          other.xlim = [newXlim[0], newXlim[1]];
+        }
+      }
+    }
+  }
+  function applyYlim(panel, newYlim) {
+    panel.ylim = [newYlim[0], newYlim[1]];
+    if (panel.sharey) {
+      for (const other of state.panels) {
+        if (other !== panel && other.sharey === panel.sharey) {
+          other.ylim = [newYlim[0], newYlim[1]];
+        }
+      }
+    }
+  }
+
+  function zoomPanel(panelIdx, factor, anchorPxX, anchorPxY, axisMode = "both") {
+    const p = state.panels[panelIdx];
+    if (!p) return;
+    markInteracting();
+    if (axisMode === "both" || axisMode === "x") {
+      const s0 = toScale(p.xlim[0], p.xscale), s1 = toScale(p.xlim[1], p.xscale);
+      const sc = anchorPxX !== null ? screenToScaleX(p, anchorPxX) : (s0 + s1) / 2;
+      const n0 = sc + (s0 - sc) * factor;
+      const n1 = sc + (s1 - sc) * factor;
+      if (Math.abs(n1 - n0) > 1e-12) applyXlim(p, [fromScale(n0, p.xscale), fromScale(n1, p.xscale)]);
+    }
+    if (axisMode === "both" || axisMode === "y") {
+      const s0 = toScale(p.ylim[0], p.yscale), s1 = toScale(p.ylim[1], p.yscale);
+      const sc = anchorPxY !== null ? screenToScaleY(p, anchorPxY) : (s0 + s1) / 2;
+      const n0 = sc + (s0 - sc) * factor;
+      const n1 = sc + (s1 - sc) * factor;
+      if (Math.abs(n1 - n0) > 1e-12) applyYlim(p, [fromScale(n0, p.yscale), fromScale(n1, p.yscale)]);
+    }
+    requestRender();
+  }
+
+  function resetPanel(panelIdx) {
+    const p = state.panels[panelIdx];
+    if (!p) return;
+    applyXlim(p, p.origXlim);
+    applyYlim(p, p.origYlim);
+    requestRender();
+  }
+
+  function resetAll() {
+    for (const p of state.panels) {
+      p.xlim = [...p.origXlim];
+      p.ylim = [...p.origYlim];
+    }
+    state.maximizedPanelIdx = null;
+    state.hiddenSeries.clear();
+    legendBar.querySelectorAll(".legend-chip").forEach(c => c.classList.remove("hidden"));
+    state.searchQuery = "";
+    state.searchMatches = [];
+    searchBox.value = "";
+    searchCountEl.textContent = "";
+    focusMatchesBtn.style.display = "none";
+    computePanelRects();
+    requestRender();
+    showToast("View reset");
+  }
+
+  // ---- Search Across All Labels & Metadata --------------------------------
+  function runSearch(q) {
+    state.searchQuery = q.trim().toLowerCase();
+    state.searchMatches = [];
+    if (!state.searchQuery) {
+      searchCountEl.textContent = "";
+      focusMatchesBtn.style.display = "none";
+      requestRender();
+      return;
+    }
+    const maxHits = 2000;
+    outer:
+    for (let pIdx = 0; pIdx < state.panels.length; pIdx++) {
+      const p = state.panels[pIdx];
+      for (let li = 0; li < p.layers.length; li++) {
+        const l = p.layers[li];
+        if ((l.type !== "scatter" && l.type !== "line") || !l.meta) continue;
+        const cols = Object.keys(l.meta);
+        if (cols.length === 0) continue;
+        for (let i = 0; i < l.n; i++) {
+          for (const c of cols) {
+            const val = getMetaVal(l.meta, c, i);
+            if (val !== "" && String(val).toLowerCase().includes(state.searchQuery)) {
+              state.searchMatches.push({ panelIdx: pIdx, layerIdx: li, pointIdx: i });
+              if (state.searchMatches.length >= maxHits) break outer;
+              break;
+            }
+          }
+        }
+      }
+    }
+    searchCountEl.textContent = state.searchMatches.length >= maxHits ? `${maxHits}+` : String(state.searchMatches.length);
+    focusMatchesBtn.style.display = state.searchMatches.length > 0 ? "inline-flex" : "none";
+    if (state.searchMatches.length === 1) {
+      const m = state.searchMatches[0];
+      state.selected = buildDatumRecord(m.panelIdx, m.layerIdx, m.pointIdx);
+      renderInspector();
+    }
+    requestRender();
+  }
+
+  function focusSearchMatches() {
+    if (state.searchMatches.length === 0) return;
+    const pIdx = state.searchMatches[0].panelIdx;
+    const p = state.panels[pIdx];
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const m of state.searchMatches) {
+      if (m.panelIdx !== pIdx) continue;
+      const l = p.layers[m.layerIdx];
+      minX = Math.min(minX, l.sx[m.pointIdx]);
+      maxX = Math.max(maxX, l.sx[m.pointIdx]);
+      minY = Math.min(minY, l.sy[m.pointIdx]);
+      maxY = Math.max(maxY, l.sy[m.pointIdx]);
+    }
+    const origDx = Math.abs(toScale(p.origXlim[1], p.xscale) - toScale(p.origXlim[0], p.xscale)) || 1;
+    const origDy = Math.abs(toScale(p.origYlim[1], p.yscale) - toScale(p.origYlim[0], p.yscale)) || 1;
+    const padX = Math.max((maxX - minX) * 0.25, origDx * 0.08);
+    const padY = Math.max((maxY - minY) * 0.25, origDy * 0.08);
+    applyXlim(p, [fromScale(minX - padX, p.xscale), fromScale(maxX + padX, p.xscale)]);
+    applyYlim(p, [fromScale(minY - padY, p.yscale), fromScale(maxY + padY, p.yscale)]);
+    state.activePanelIdx = pIdx;
+    requestRender();
+  }
+
+  // ---- Exports (PNG 2x & CSV of Visible/Pinned Points) --------------------
+  function exportPng() {
+    const prevDpr = state.dpr;
+    if (prevDpr < 2) {
+      state.dpr = 2;
+      canvas.width = Math.round(state.canvasW * 2);
+      canvas.height = Math.round(state.canvasH * 2);
+      renderAll();
+    }
+    const url = canvas.toDataURL("image/png");
+    if (prevDpr < 2) {
+      state.dpr = prevDpr;
+      canvas.width = Math.round(state.canvasW * prevDpr);
+      canvas.height = Math.round(state.canvasH * prevDpr);
+      renderAll();
+    }
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${SCENE.stem}_interactive.png`;
+    a.click();
+    showToast("Downloaded 2× PNG snapshot");
+  }
+
+  function downloadCsv(rows, filename) {
+    const esc = v => {
+      const s = String(v ?? "");
+      return /[,"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const csv = rows.map(r => r.map(esc).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportVisibleCsv() {
+    const p = state.panels[state.activePanelIdx];
+    if (!p) return;
+    const xLo = Math.min(toScale(p.xlim[0], p.xscale), toScale(p.xlim[1], p.xscale));
+    const xHi = Math.max(toScale(p.xlim[0], p.xscale), toScale(p.xlim[1], p.xscale));
+    const yLo = Math.min(toScale(p.ylim[0], p.yscale), toScale(p.ylim[1], p.yscale));
+    const yHi = Math.max(toScale(p.ylim[0], p.yscale), toScale(p.ylim[1], p.yscale));
+    const metaKeys = [];
+    for (const l of p.layers) {
+      if ((l.type === "scatter" || l.type === "line") && l.meta) {
+        for (const k of Object.keys(l.meta)) if (!metaKeys.includes(k)) metaKeys.push(k);
+      }
+    }
+    const rows = [["panel", "series", p.xlabel || "x", p.ylabel || "y", ...metaKeys]];
+    const cap = 50000;
+    for (const l of p.layers) {
+      if ((l.type !== "scatter" && l.type !== "line") || (l.label && state.hiddenSeries.has(l.label))) continue;
+      for (let i = 0; i < l.n; i++) {
+        if (l.sx[i] < xLo || l.sx[i] > xHi || l.sy[i] < yLo || l.sy[i] > yHi) continue;
+        rows.push([p.letter, l.label, l.x[i], l.y[i], ...metaKeys.map(k => getMetaVal(l.meta || {}, k, i))]);
+        if (rows.length > cap) break;
+      }
+    }
+    downloadCsv(rows, `${SCENE.stem}_panel${p.letter}_visible.csv`);
+    showToast(`Exported ${(rows.length - 1).toLocaleString()} visible points`);
+  }
+
+  function exportPinnedCsv(asTsv = false) {
+    if (state.pins.length === 0) return;
+    const keys = [];
+    for (const pin of state.pins) {
+      for (const k of Object.keys(pin.fields || {})) if (!keys.includes(k)) keys.push(k);
+    }
+    const rows = [["panel", "label", "series", "x", "y", ...keys]];
+    for (const pin of state.pins) {
+      rows.push([state.panels[pin.panelIdx].letter, pin.label, pin.series, pin.x, pin.y, ...keys.map(k => pin.fields?.[k] ?? "")]);
+    }
+    if (asTsv) {
+      const tsv = rows.map(r => r.join("\t")).join("\n");
+      navigator.clipboard?.writeText(tsv).then(() => showToast(`Copied ${state.pins.length} pinned rows as TSV`));
+    } else {
+      downloadCsv(rows, `${SCENE.stem}_pinned.csv`);
+      showToast(`Downloaded ${state.pins.length} pinned points`);
+    }
+  }
+
+  // ---- Canvas Pointer Events ----------------------------------------------
+  function canvasPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const pos = canvasPos(e);
+    const pIdx = panelAt(pos.x, pos.y);
+    if (pIdx < 0) return;
+    state.activePanelIdx = pIdx;
+    const factor = e.deltaY > 0 ? 1.16 : (1 / 1.16);
+    const axisMode = e.shiftKey ? "x" : (e.altKey ? "y" : "both");
+    zoomPanel(pIdx, factor, pos.x, pos.y, axisMode);
+  }, { passive: false });
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const pos = canvasPos(e);
+    const pIdx = panelAt(pos.x, pos.y);
+    if (pIdx < 0) return;
+    state.activePanelIdx = pIdx;
+    canvas.setPointerCapture(e.pointerId);
+    const p = state.panels[pIdx];
+    state.drag = {
+      panelIdx: pIdx,
+      startX: pos.x,
+      startY: pos.y,
+      moved: false,
+      origXlim: [...p.xlim],
+      origYlim: [...p.ylim],
+      mode: state.mode,
+    };
+    if (state.mode === "pan") canvas.classList.add("dragging");
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const pos = canvasPos(e);
+    if (state.drag) {
+      const dxPx = pos.x - state.drag.startX;
+      const dyPx = pos.y - state.drag.startY;
+      if (Math.hypot(dxPx, dyPx) > 3) state.drag.moved = true;
+      if (!state.drag.moved) return;
+      const p = state.panels[state.drag.panelIdx];
+      showTooltip(null);
+      if (state.drag.mode === "box") {
+        const r = p.rect;
+        const cx = Math.max(r.x, Math.min(r.x + r.w, pos.x));
+        const cy = Math.max(r.y, Math.min(r.y + r.h, pos.y));
+        state.boxRect = {
+          panelIdx: state.drag.panelIdx,
+          x: Math.min(state.drag.startX, cx),
+          y: Math.min(state.drag.startY, cy),
+          w: Math.abs(cx - state.drag.startX),
+          h: Math.abs(cy - state.drag.startY),
+        };
+        requestRender();
+      } else {
+        markInteracting();
+        const sx0 = toScale(state.drag.origXlim[0], p.xscale);
+        const sx1 = toScale(state.drag.origXlim[1], p.xscale);
+        const sy0 = toScale(state.drag.origYlim[0], p.yscale);
+        const sy1 = toScale(state.drag.origYlim[1], p.yscale);
+        const shiftX = -(dxPx / (p.rect.w || 1)) * (sx1 - sx0);
+        const shiftY = (dyPx / (p.rect.h || 1)) * (sy1 - sy0);
+        applyXlim(p, [fromScale(sx0 + shiftX, p.xscale), fromScale(sx1 + shiftX, p.xscale)]);
+        applyYlim(p, [fromScale(sy0 + shiftY, p.yscale), fromScale(sy1 + shiftY, p.yscale)]);
+        requestRender();
+      }
+      return;
+    }
+
+    // Hover hit test
+    const hit = hitTest(pos.x, pos.y);
+    const changed = (hit?.pointIdx !== state.hovered?.pointIdx) || (hit?.layerIdx !== state.hovered?.layerIdx) || (hit?.panelIdx !== state.hovered?.panelIdx);
+    state.hovered = hit;
+    canvas.classList.toggle("hovering", Boolean(hit));
+    showTooltip(hit, e.clientX, e.clientY);
+    if (changed) requestRender();
+  });
+
+  canvas.addEventListener("pointerup", (e) => {
+    if (!state.drag) return;
+    const d = state.drag;
+    state.drag = null;
+    canvas.classList.remove("dragging");
+
+    if (d.moved && d.mode === "box" && state.boxRect) {
+      const b = state.boxRect;
+      state.boxRect = null;
+      if (b.w > 8 && b.h > 8) {
+        const p = state.panels[d.panelIdx];
+        const nx0 = fromScale(screenToScaleX(p, b.x), p.xscale);
+        const nx1 = fromScale(screenToScaleX(p, b.x + b.w), p.xscale);
+        const ny0 = fromScale(screenToScaleY(p, b.y + b.h), p.yscale);
+        const ny1 = fromScale(screenToScaleY(p, b.y), p.yscale);
+        applyXlim(p, [nx0, nx1]);
+        applyYlim(p, [ny0, ny1]);
+      }
+      requestRender();
+      return;
+    }
+
+    if (!d.moved) {
+      const pos = canvasPos(e);
+      const hit = hitTest(pos.x, pos.y);
+      if (hit) {
+        state.selected = hit;
+        if (e.shiftKey) togglePin(hit);
+        if (inspectorEl.classList.contains("collapsed")) {
+          inspectorEl.classList.remove("collapsed");
+          resizeCanvas();
+        }
+        renderInspector();
+      } else {
+        state.selected = null;
+        renderInspector();
+      }
+      requestRender();
+    }
+  });
+
+  canvas.addEventListener("pointerleave", () => {
+    if (state.hovered) { state.hovered = null; requestRender(); }
+    showTooltip(null);
+  });
+
+  canvas.addEventListener("dblclick", (e) => {
+    const pos = canvasPos(e);
+    const pIdx = panelAt(pos.x, pos.y);
+    if (pIdx >= 0) { resetPanel(pIdx); showToast(`Reset Panel ${state.panels[pIdx].letter}`); }
+  });
+
+  // ---- Toolbar & Keyboard Wiring ------------------------------------------
+  function setMode(m) {
+    state.mode = m;
+    document.getElementById("btn-mode-pan").classList.toggle("active", m === "pan");
+    document.getElementById("btn-mode-box").classList.toggle("active", m === "box");
+    canvas.classList.toggle("box-zoom", m === "box");
+  }
+  document.getElementById("btn-mode-pan").addEventListener("click", () => setMode("pan"));
+  document.getElementById("btn-mode-box").addEventListener("click", () => setMode("box"));
+  document.getElementById("btn-zoom-in").addEventListener("click", () => zoomPanel(state.activePanelIdx, 0.72, null, null));
+  document.getElementById("btn-zoom-out").addEventListener("click", () => zoomPanel(state.activePanelIdx, 1.38, null, null));
+  document.getElementById("btn-reset").addEventListener("click", resetAll);
+  document.getElementById("btn-export-png").addEventListener("click", exportPng);
+  document.getElementById("btn-export-csv").addEventListener("click", exportVisibleCsv);
+  document.getElementById("btn-copy-pins").addEventListener("click", () => exportPinnedCsv(true));
+  document.getElementById("btn-csv-pins").addEventListener("click", () => exportPinnedCsv(false));
+  document.getElementById("btn-clear-pins").addEventListener("click", () => {
+    state.pins = []; renderPins(); renderInspector(); requestRender();
+  });
+  document.getElementById("btn-theme").addEventListener("click", () => {
+    state.theme = state.theme === "light" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", state.theme);
+    requestRender();
+  });
+  const sidebarBtn = document.getElementById("btn-sidebar");
+  sidebarBtn.addEventListener("click", () => {
+    const collapsed = inspectorEl.classList.toggle("collapsed");
+    sidebarBtn.setAttribute("aria-expanded", String(!collapsed));
+    sidebarBtn.title = collapsed ? "Show inspector" : "Hide inspector";
+    setTimeout(resizeCanvas, 190);
+  });
+
+  let searchTimer = null;
+  searchBox.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => runSearch(searchBox.value), 120);
+  });
+  focusMatchesBtn.addEventListener("click", focusSearchMatches);
+
+  window.addEventListener("keydown", (e) => {
+    if (document.activeElement === searchBox) {
+      if (e.key === "Escape") { searchBox.blur(); }
+      return;
+    }
+    if (e.key === "/") { e.preventDefault(); searchBox.focus(); }
+    else if (e.key === "+" || e.key === "=") zoomPanel(state.activePanelIdx, 0.75, null, null);
+    else if (e.key === "-") zoomPanel(state.activePanelIdx, 1.33, null, null);
+    else if (e.key === "r" || e.key === "R" || e.key === "0") resetAll();
+    else if (e.key === "b" || e.key === "B") setMode(state.mode === "box" ? "pan" : "box");
+    else if (e.key === "Escape") {
+      if (state.maximizedPanelIdx !== null) { state.maximizedPanelIdx = null; computePanelRects(); requestRender(); }
+      else if (state.selected) { state.selected = null; renderInspector(); requestRender(); }
+    }
+  });
+
+  function resizeCanvas() {
+    const rect = stageEl.getBoundingClientRect();
+    state.canvasW = Math.max(200, Math.floor(rect.width));
+    state.canvasH = Math.max(180, Math.floor(rect.height));
+    state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(state.canvasW * state.dpr);
+    canvas.height = Math.round(state.canvasH * state.dpr);
+    computePanelRects();
+    requestRender();
+  }
+  window.addEventListener("resize", resizeCanvas);
+
+  // Expose read-only inspection API for automated testing / Playwright QA
+  window.__LAB_FIGURE__ = {
+    getScene: () => SCENE,
+    getState: () => ({
+      panels: state.panels.length,
+      totalPoints: SCENE.total_points,
+      activePanelIdx: state.activePanelIdx,
+      selected: state.selected,
+      pins: state.pins.length,
+      searchMatches: state.searchMatches.length,
+      xlim: state.panels[0]?.xlim,
+      ylim: state.panels[0]?.ylim,
+    }),
+    zoomIn: () => zoomPanel(state.activePanelIdx, 0.5, null, null),
+    resetAll,
+    runSearch,
+    clickNearestToData: (panelIdx, dataX, dataY) => {
+      const p = state.panels[panelIdx];
+      const px = dataToScreenX(p, toScale(dataX, p.xscale));
+      const py = dataToScreenY(p, toScale(dataY, p.yscale));
+      const hit = hitTest(px, py);
+      state.selected = hit;
+      renderInspector();
+      requestRender();
+      return hit;
+    },
+  };
+
+  initScene().catch(err => {
+    console.error(err);
+    selContentEl.innerHTML = `<span style="color:#d55e00">Error loading figure: ${escapeHtml(err.message)}</span>`;
+  });
+})();
+</script>
+</body>
+</html>
+"""
+
+
+def render_scene_html(scene: dict[str, Any]) -> str:
+    """Compile a scene dictionary into a standalone offline HTML document."""
+    title_esc = _html.escape(str(scene.get("title") or scene.get("stem") or "Scientific Figure"))
+    # Escape </script> defensively so user metadata cannot break the embedded JSON tag
+    scene_json = json.dumps(scene, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
+    return (
+        _HTML_TEMPLATE
+        .replace("__TITLE_ESC__", title_esc)
+        .replace("__SCENE_JSON__", scene_json)
+    )
+
+
+def export_interactive_html(
+    fig,
+    html_path: str,
+    *,
+    stem: str | None = None,
+    data=None,
+    title: str | None = None,
+    subtitle: str | None = None,
+    notes: str | None = None,
+    metadata: dict[str, Any] | None = None,
+    compress: str | bool = "auto",
+) -> str:
+    """Export a Matplotlib Figure directly to a standalone interactive HTML file."""
+    if stem is None:
+        stem = os.path.splitext(os.path.basename(html_path))[0]
+    scene = extract_figure_scene(
+        fig,
+        stem=stem,
+        data=data,
+        title=title,
+        subtitle=subtitle,
+        notes=notes,
+        metadata=metadata,
+        compress=compress,
+    )
+    html_text = render_scene_html(scene)
+    parent = os.path.dirname(os.path.abspath(html_path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(html_path, "w", encoding="utf-8") as fh:
+        fh.write(html_text)
+    return html_path
+
+
+def verify_interactive_html(html_path: str) -> dict[str, Any]:
+    """Verify a minted interactive HTML figure is standalone, interactive, and memory-safe.
+
+    Checks:
+      - Zero external CDN script/stylesheet links (works 100% offline).
+      - Valid embedded ``lab-figure-interactive/v1`` scene JSON.
+      - HTML5 ``<canvas>`` renderer with Reset View button (no DOM-per-dot SVG bloat).
+      - Reports panel count, total points, and file size in kB.
+    """
+    text = open(html_path, "r", encoding="utf-8").read()
+    size_kb = round(os.path.getsize(html_path) / 1000, 1)
+    ext_refs = re.findall(r'(?:src|href)\s*=\s*["\']https?://[^"\']+["\']', text, flags=re.I)
+    m = re.search(r'<script id="figure-scene" type="application/json">(.*?)</script>', text, flags=re.S)
+    scene = json.loads(m.group(1).replace("<\\/", "</")) if m else {}
+    has_canvas = "<canvas" in text
+    has_reset = 'id="btn-reset"' in text
+    has_spatial = "buildSpatialGrid" in text
+    ok = bool(
+        not ext_refs
+        and scene.get("schema") == "lab-figure-interactive/v1"
+        and has_canvas
+        and has_reset
+        and has_spatial
+        and len(scene.get("panels", [])) >= 1
+    )
+    return {
+        "ok": ok,
+        "size_kb": size_kb,
+        "panels": len(scene.get("panels", [])),
+        "total_points": int(scene.get("total_points", 0)),
+        "external_refs": ext_refs,
+        "has_canvas": has_canvas,
+        "has_reset": has_reset,
+        "has_spatial_grid": has_spatial,
+    }
+
+
+def _cli() -> int:
+    """CLI bridge so R/other scripts can compile a scene JSON into standalone HTML."""
+    import argparse
+    ap = argparse.ArgumentParser(description="Compile a lab-figure-interactive scene JSON into standalone HTML.")
+    ap.add_argument("--scene-json", required=True, help="Input scene JSON file")
+    ap.add_argument("--out", required=True, help="Output .html path")
+    args = ap.parse_args()
+    with open(args.scene_json, "r", encoding="utf-8") as fh:
+        scene = json.load(fh)
+    html_text = render_scene_html(scene)
+    parent = os.path.dirname(os.path.abspath(args.out))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(args.out, "w", encoding="utf-8") as fh:
+        fh.write(html_text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_cli())

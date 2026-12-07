@@ -61,7 +61,7 @@ already knows what it is working on — do not ask the user to restate it.
    the project `CLAUDE.md` so this is the last time the question is needed.
 3. **For analysis projects**, scaffold the standard layout with `/init-bio-project`: `config.yaml`,
    `sample_sheet.tsv`, `data/{inbox,raw,processed/{genome}}` (`inbox/` is staging, reviewed before promoting to
-   `raw/`; `raw/` is **immutable** after the initial deposit), `src/` (numbered scripts), `results/{date}_{genome}_{description}/figures/{png,pdf,svg}/`
+   `raw/`; `raw/` is **immutable** after the initial deposit), `src/` (numbered scripts), `results/{date}_{genome}_{description}/figures/{png,pdf,svg,html}/`
    (one dir per run), `workflows/`, `softwares/containers/`, `logs/`, `docs/`.
    Use the `/init-bio-project` command (bio-skills plugin) to scaffold projects:
    ```bash
@@ -306,7 +306,8 @@ All genome paths (fasta, gtf, chrom.sizes, CpG islands) are in `$SITE_CONFIG/dat
 ## 7. Figures and Visualization
 
 ### Standard Requirements (All Figures)
-- **Output 3 formats**: Save every figure as PNG, PDF, and SVG under `results/{date}_{genome}_{description}/figures/{png,pdf,svg}/`. Create these directories in the script; there is no hook that makes them.
+- **Output 4 formats**: Save every figure as PNG, PDF, SVG, and standalone interactive HTML under `results/{date}_{genome}_{description}/figures/{png,pdf,svg,html}/`. Create these directories in the script; there is no hook that makes them.
+  - **Interactive HTML standard (mandatory every time):** Must be standalone/offline (zero CDN), let you zoom in/out and pan smoothly (with a **Reset View** button), and let you click any dot/bar/cell to inspect its coordinates and metadata without breaking or hogging memory (Canvas + TypedArray packing + spatial-grid hit-testing, never SVG DOM nodes per dot). Use `lab-figure-format` (`save_figure()` in Python or `save_figure_4fmt()` in `lab_figure_format.R` for R/ggplot2).
 - **Font**: Arial (fall back to Helvetica if Arial unavailable). Headers bold.
   - **Draft / analysis figures** (viewed on screen at full size): minimum 20pt.
   - **Final manuscript figures** (reduced to journal column width): 5–8pt — see the Nature section below. 20pt at a 90 mm column is roughly 3.5× too large.
@@ -319,7 +320,7 @@ Record every figure with `/figure-manifest` as it is written — script, commit,
 inputs. `/figure-manifest --check <run>` before assembling a manuscript.
 
 ### Two Figure Locations
-- **`results/{run}/figures/{png,pdf,svg}/`** — individual analysis figures, written by scripts during analysis.
+- **`results/{run}/figures/{png,pdf,svg,html}/`** — individual analysis figures, written by scripts during analysis.
 - **`docs/manuscript/figures/`** — final multi-panel figures only, assembled through `print-plate-assembly`
   (the authority for final figures). Workflow, Nature sizes, the lab's 8 pt ladder and ggplot2 `base_size`
   scaling: `analysis-playbooks` skill → `references/figures.md`.
@@ -385,7 +386,7 @@ before trusting any long parallel job — a completion marker is not success.
 
 - [ ] All output files exist and are non-empty
 - [ ] Random seeds are set where applicable
-- [ ] Figures saved in all 3 formats under `results/{run}/figures/{png,pdf,svg}/`
+- [ ] Figures saved in all 4 formats under `results/{run}/figures/{png,pdf,svg,html}/` (with interactive, zoomable, clickable, memory-safe HTML)
 - [ ] Variable names do not use forbidden names
 - [ ] Script produces a timestamped log file in `logs/` with data dimensions, filter counts, and output confirmations
 - [ ] Log captures both stdout and stderr (R: `sink` + `globalCallingHandlers`; Python: `logging` with dual handlers)

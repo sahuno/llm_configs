@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 HEADER = ["figure", "script", "git_commit", "inputs", "date", "notes"]
-FIG_EXT = {".png", ".pdf", ".svg", ".tiff", ".eps"}
+FIG_EXT = {".png", ".pdf", ".svg", ".html", ".tiff", ".eps"}
 
 
 def git_commit(path: Path) -> str:

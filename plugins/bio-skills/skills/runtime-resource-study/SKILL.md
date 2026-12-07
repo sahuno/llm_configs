@@ -198,7 +198,7 @@ For each stage (1–6):
 - [ ] `manifest.tsv` (intent)
 - [ ] `benchmark.csv` (actuals)
 - [ ] `summary_table.csv` (medians + CV)
-- [ ] `figures/{png,pdf,svg}/` (≥1 headline figure)
+- [ ] `figures/{png,pdf,svg,html}/` (≥1 headline figure, including interactive HTML)
 
 For the project as a whole:
 - [ ] `model.yaml` (validated, with caveats)

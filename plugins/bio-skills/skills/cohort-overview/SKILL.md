@@ -24,8 +24,9 @@ Recreates a SPECTRUM-style cohort data-availability heatmap showing, for each
 patient, which assays were run on which samples, alongside patient-level
 genomic annotations and per-sample site labels.
 
-**What you'll produce:** a `results/{png,pdf,svg}/` directory with a single
-heatmap. Rows are grouped by assay; within each assay block, samples are
+**What you'll produce:** a `results/{png,pdf,svg,html}/` directory with a single
+heatmap (static PNG/PDF/SVG plus a standalone interactive HTML5 Canvas viewer
+with zoom/pan, patient search, and click-to-inspect cells). Rows are grouped by assay; within each assay block, samples are
 stacked by a consistent per-patient slot index (so sample S02 of patient 017
 always sits in the same row across every assay block). Columns are patients,
 ordered by the user's first patient-level annotation (typically a mutational
@@ -51,7 +52,7 @@ into the user's project (usually `scripts/`) and adapt only if the user asks:
    demo run, or to sanity-check their own TSV against the expected schema.
 
 2. **`scripts/02_plot_cohort_heatmap.R`** — the main plotter. Uses optparse,
-   ComplexHeatmap, and writes PNG/PDF/SVG. Fully configurable via CLI flags.
+   ComplexHeatmap, and writes PNG/PDF/SVG plus standalone interactive HTML. Fully configurable via CLI flags.
 
 Both live at `<skill-dir>/scripts/` (the skill directory Claude Code loaded
 this SKILL.md from). Copy them with `cp`; don't regenerate them.
@@ -126,7 +127,7 @@ Rscript scripts/02_plot_cohort_heatmap.R --help     # full option list
 
 ### 4. Check the output
 
-Figures land under `results/{png,pdf,svg}/`. Default stem is
+Figures land under `results/{png,pdf,svg,html}/`. Default stem is
 `cohort_overview_heatmap`. Open the PNG and verify: patients ordered by
 signature, all listed assays present as row blocks, cell colours match
 `--yes-color` / `--no-color` / `--na-color`.
@@ -139,7 +140,7 @@ if you want to show the user what "correct" looks like.
 | Flag                                 | Default                                      | Purpose                                                   |
 |--------------------------------------|----------------------------------------------|-----------------------------------------------------------|
 | `-i`, `--input`                      | **required**                                 | path to wide TSV                                          |
-| `-o`, `--outdir`                     | `results`                                    | output root (creates `pdf/`, `png/`, `svg/`)              |
+| `-o`, `--outdir`                     | `results`                                    | output root (creates `pdf/`, `png/`, `svg/`, `html/`)     |
 | `-n`, `--name`                       | `cohort_overview_heatmap`                    | file stem                                                 |
 | `-W`, `--width`                      | `14`                                         | figure width (inches)                                     |
 | `-H`, `--height`                     | `8`                                          | figure height (inches)                                    |
@@ -153,7 +154,7 @@ if you want to show the user what "correct" looks like.
 | `--no-color`                         | `#BDBDBD`                                    | cell colour for No (attempted, failed/negative)           |
 | `--na-color`                         | `#FFFFFF`                                    | cell colour for NA (not attempted / unknown)              |
 | `--na-as-no`                         | off                                          | render NA as No (collapses legend to Yes/No)              |
-| `--no-png` / `--no-pdf` / `--no-svg` | off                                          | skip a format                                             |
+| `--no-png` / `--no-pdf` / `--no-svg` / `--no-html` | off                            | skip a format                                             |
 
 ## Common tailoring
 
@@ -190,7 +191,8 @@ BiocManager::install("ComplexHeatmap")
 └── results/
     ├── png/cohort_overview_heatmap.png
     ├── pdf/cohort_overview_heatmap.pdf
-    └── svg/cohort_overview_heatmap.svg
+    ├── svg/cohort_overview_heatmap.svg
+    └── html/cohort_overview_heatmap.html
 ```
 
 ## Troubleshooting

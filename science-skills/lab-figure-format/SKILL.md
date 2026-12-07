@@ -1,6 +1,6 @@
 ---
 name: lab-figure-format
-description: Apply a consistent house typography, journal-standard figure widths (3.5 in single column, 7.2 in full page) and a strict point-size ladder, then export every figure to PNG, PDF and SVG. Use when producing figures for a paper, poster, thesis or grant where all panels must share one typeface and size scale, when sizing a figure for a journal's column width, when checking whether text will still be legible at print size, when a journal requires vector files with embedded fonts, when figures across scripts or notebooks look typographically inconsistent, when text renders in the wrong font after setting font.family, when math/LaTeX labels appear in a different typeface from the surrounding axis labels, when a vector export is unexpectedly huge, or when checking whether a font is actually installed rather than silently substituted. Default typeface is Arial, overridable per journal. This is a house style, not design guidance -- load `figure-style` alongside it for chart choice, labelling and layout rules.
+description: Apply a consistent house typography, journal-standard figure widths (3.5 in single column, 7.2 in full page) and a strict point-size ladder, then export every figure in all four formats: PNG, PDF, SVG, and standalone offline interactive HTML (zoom, pan, box-zoom, clickable dots with O(1) spatial-grid hit-testing and memory-safe TypedArray packing for 100,000+ points). Use when producing figures for a paper, poster, thesis or grant where all panels must share one typeface and size scale, when sizing a figure for a journal's column width, when checking whether text will still be legible at print size, when a journal requires vector files with embedded fonts, when figures across scripts or notebooks look typographically inconsistent, when text renders in the wrong font after setting font.family, when math/LaTeX labels appear in a different typeface from the surrounding axis labels, when a vector export is unexpectedly huge, or when checking whether a font is actually installed rather than silently substituted. Default typeface is Arial, overridable per journal. This is a house style, not design guidance -- load `figure-style` alongside it for chart choice, labelling and layout rules.
 ---
 
 # Lab figure format
@@ -52,11 +52,13 @@ Calling `house_style()` last is the reliable order: it works whether or not
 ```python
 house_style()                       # Arial, matched mathtext, embed-safe vectors
 # ... build fig ...
-rasterize_dense(ax)                 # only for scatter plots with many points
+sc = ax.scatter(df["log2FC"], df["neg_log10_padj"], c=colors, s=6)
+attach_point_data(sc, df, label_col="gene")  # optional: rich metadata on click
+rasterize_dense(ax)                 # shrinks PDF/SVG; HTML stays 100% clickable
 save_figure(fig, "volcano_all_contrasts")
 ```
 
-Writes `figures/png/`, `figures/pdf/`, `figures/svg/`.
+Writes `figures/png/`, `figures/pdf/`, `figures/svg/`, and `figures/html/`.
 
 ## Figure size and the point-size ladder
 
@@ -138,10 +140,18 @@ Three things that assignment misses, all of which `house_style()` handles:
    not editable in Illustrator and is rejected by some journals.
    `house_style()` sets 42 (TrueType).
 
-## Export
+## Export (4 mandatory formats)
 
-`save_figure(fig, stem)` writes all three formats. Submit the **PDF** — it is
-vector with the font embedded as a subset. Confirm with:
+`save_figure(fig, stem)` writes all four formats by default:
+
+| Format | Folder | Role |
+|---|---|---|
+| **PNG** | `figures/png/` | 300 DPI raster for slides and quick visual checks |
+| **PDF** | `figures/pdf/` | Vector with embedded TrueType font subset — journal submission format |
+| **SVG** | `figures/svg/` | Editable vector for Illustrator / Inkscape |
+| **HTML** | `figures/html/` | Standalone, zero-CDN interactive Canvas viewer (zoom, pan, box-zoom, clickable dots, search, CSV/PNG export) |
+
+Submit the **PDF** to journals and confirm embedded fonts with:
 
 ```python
 verify_embedded_fonts("figures/pdf/my_figure.pdf")
@@ -156,14 +166,63 @@ font by name, so the opener needs it installed. Use
 `save_figure(fig, stem, svg_text="path")` to convert glyphs to outlines —
 identical rendering anywhere, but text is no longer editable or searchable.
 
+## Interactive HTML (memory-safe & clickable every time)
+
+Every `save_figure()` call mints `figures/html/<stem>.html` automatically using
+`interactive_html.py`. It is built for real genomics scale — not fragile
+DOM-per-dot SVG wrappers:
+
+- **Zero external dependencies:** 100% offline single file; works on Mac, iris
+  HPC, OneDrive, or email attachments with no CDN.
+- **Zero memory hogs:** Data coordinates are packed as little-endian
+  `Float32Array` buffers with palette-indexed colors and adaptive raw-deflate
+  compression; metadata is stored columnar and unpacked lazily on click.
+  Rendered on HiDPI HTML5 `<canvas>` with zero DOM nodes per dot, plus
+  progressive 60 fps level-of-detail during drag/wheel on >25,000-point plots.
+- **O(1) clickable dots:** A flat 64×64 CSR uniform spatial grid makes hover
+  and click hit-testing sub-millisecond even on 100,000-locus volcano or UMAP
+  plots. Clicking a dot opens the **Data Inspector** drawer; **Shift+Click**
+  pins multiple dots into a side-by-side comparison table with TSV/CSV export.
+- **Zoom & explore:** Mouse-wheel zoom at cursor (`Shift` X-only, `Alt` Y-only),
+  click-drag pan, **Box Zoom** rectangle tool, synchronized `sharex`/`sharey`
+  multi-panel zooming, per-panel expand button (`⤢`), live search bar across
+  labels and metadata, **Reset View** button, Light + Sage Horizon Dark theme
+  toggle, and 1-click **Export CSV** (currently zoomed-in points) and **PNG 2×**.
+- **Rich metadata (3 ways):**
+  1. `attach_point_data(artist, df, label_col="gene")` right after `ax.scatter` / `ax.plot` / `ax.bar`.
+  2. `save_figure(fig, stem, data=df)` (or `data={ax: df}` / `data={artist: df}`).
+  3. Zero extra code: nearest `ax.text` / `ax.annotate` labels auto-link to their points, and coordinates + series + heatmap cell values are always inspectable.
+- **Verify the HTML:**
+
+```python
+verify_interactive_html("figures/html/volcano_all_contrasts.html")
+# {"ok": True, "size_kb": 184.2, "panels": 1, "total_points": 50000, "external_refs": [], ...}
+```
+
+## R / ggplot2 companion
+
+R scripts can mint the exact same 4-format output (using the same Canvas HTML
+engine via `interactive_html.py`, with a `plotly::toWebGL` fallback if Python
+is absent):
+
+```r
+source("<llm_configs>/science-skills/lab-figure-format/lab_figure_format.R")
+save_figure_4fmt(p, "volcano_all_contrasts", outdir = "results/<run>/figures",
+                 width = 7.2, height = 5.0, data = df)
+```
+
 ## Dense scatter plots
 
 Call `rasterize_dense(ax)` before saving any plot with thousands of points
-(volcano, MA, per-cell embedding). It rasterizes only the point collections;
-text, axes and ticks stay vector.
+(volcano, MA, per-cell embedding). It rasterizes only the point collections in
+PDF/SVG while text, axes and ticks stay vector — **and the interactive HTML
+still preserves every single clickable dot** because it reads the underlying
+NumPy coordinates before rasterization.
 
 Measured on a 7-panel volcano with ~92,000 points: **SVG 10.2 MB → 0.58 MB,
-PDF 1.4 MB → 344 kB**, with all 93 text elements still vector.
+PDF 1.4 MB → 344 kB**, with all 93 text elements still vector. On 100,000
+scatter points, the companion interactive HTML stays compact (< 2.5 MB) with
+sub-millisecond dot clicking.
 
 ## Bundled style file
 

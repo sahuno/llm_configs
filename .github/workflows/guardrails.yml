@@ -150,6 +150,8 @@ jobs:
         # with -- the skill deliberately shells out to no external binary, so
         # Ghostscript/ImageMagick/Inkscape are not substitutes for it here.
         run: pip install --quiet pytest matplotlib numpy pandas pillow pypdf pypdfium2
+      - name: Run lab-figure-format 4-format & interactive HTML tests
+        run: python3 -m pytest science-skills/lab-figure-format/test_lab_figure_format.py -q
       - name: The plate still imposes the house typography
         # The plate is the ONLY point where the house face and ladder are
         # applied: the vendor figure-composer fans panels out to sub-agents

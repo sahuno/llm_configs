@@ -33,7 +33,7 @@ on.exit({
 cat(sprintf("[%s] Stage analysis\n", Sys.time()))
 cat("Run dir:  ", RUN_DIR, "\n")
 
-for (sub in c("png","pdf","svg")) dir.create(file.path(FIGDIR, sub), showWarnings = FALSE, recursive = TRUE)
+for (sub in c("png","pdf","svg","html")) dir.create(file.path(FIGDIR, sub), showWarnings = FALSE, recursive = TRUE)
 
 # === Load ===
 df <- read_csv(CSV, show_col_types = FALSE) %>%
@@ -50,11 +50,21 @@ theme_bench <- theme_classic(base_size = 25, base_family = "sans") +
         plot.margin = margin(10, 14, 10, 14))
 OKABE <- c("#0072B2", "#E69F00", "#D55E00", "#009E73", "#999999", "#CC79A7")
 
-save_fig <- function(plot, name, w = 11, h = 6.5) {
-  ggsave(file.path(FIGDIR, "png", paste0(name, ".png")), plot, width = w, height = h, dpi = 300)
-  ggsave(file.path(FIGDIR, "pdf", paste0(name, ".pdf")), plot, width = w, height = h, dpi = 50)
-  ggsave(file.path(FIGDIR, "svg", paste0(name, ".svg")), plot, width = w, height = h)
-  cat("Saved: ", name, "\n", sep = "")
+save_fig <- function(plot, name, w = 11, h = 6.5, data = NULL) {
+  lab_r <- file.path(Sys.getenv("HOME"), "projects/llm_configs/science-skills/lab-figure-format/lab_figure_format.R")
+  if (file.exists(lab_r)) {
+    source(lab_r, local = TRUE)
+    save_figure_4fmt(plot, name, outdir = FIGDIR, width = w, height = h, data = data, verbose = FALSE)
+  } else {
+    ggsave(file.path(FIGDIR, "png", paste0(name, ".png")), plot, width = w, height = h, dpi = 300)
+    ggsave(file.path(FIGDIR, "pdf", paste0(name, ".pdf")), plot, width = w, height = h, dpi = 50)
+    ggsave(file.path(FIGDIR, "svg", paste0(name, ".svg")), plot, width = w, height = h)
+    if (requireNamespace("plotly", quietly = TRUE) && requireNamespace("htmlwidgets", quietly = TRUE)) {
+      w_html <- plotly::toWebGL(plotly::ggplotly(plot))
+      htmlwidgets::saveWidget(w_html, file = file.path(FIGDIR, "html", paste0(name, ".html")), selfcontained = TRUE)
+    }
+  }
+  cat("Saved (png/pdf/svg/html): ", name, "\n", sep = "")
 }
 
 # ===========================================================================

@@ -1,9 +1,26 @@
-"""Helpers for house figure typography and multi-format export."""
+"""Helpers for house figure typography and 4-format export (PNG, PDF, SVG, interactive HTML)."""
+import importlib.util
 import os
 
 DEFAULT_FONT = "Arial"
 FALLBACK_CHAIN = ("Arial", "Helvetica", "DejaVu Sans")
 SIZE_LADDER = (8, 7, 6)
+
+
+def _load_interactive_module():
+    """Load sibling interactive_html.py regardless of caller sys.path."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    mod_path = os.path.join(here, "interactive_html.py")
+    spec = importlib.util.spec_from_file_location("_lab_figure_interactive_html", mod_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_ihtml = _load_interactive_module()
+attach_point_data = _ihtml.attach_point_data
+export_interactive_html = _ihtml.export_interactive_html
+verify_interactive_html = _ihtml.verify_interactive_html
 
 
 def house_style(font=None, family="sans-serif", sizes=None, verbose=True):
@@ -68,20 +85,30 @@ def available_fonts(filter_common=True):
     return [c for c in common if c in names]
 
 
-def save_figure(fig, stem, outdir="figures", formats=("png", "pdf", "svg"),
-                svg_text="none", dpi=300, verbose=True):
+def save_figure(fig, stem, outdir="figures", formats=("png", "pdf", "svg", "html"),
+                svg_text="none", dpi=300, verbose=True, *,
+                data=None, title=None, subtitle=None, notes=None,
+                metadata=None, html_compress="auto"):
     """Write `fig` to <outdir>/<fmt>/<stem>.<fmt> for each format.
 
-    png : raster, for slides and quick viewing
-    pdf : vector, fonts embedded as a TrueType subset -- the submission format
-    svg : vector, editable in Illustrator/Inkscape
+    png  : raster, for slides and quick viewing
+    pdf  : vector, fonts embedded as a TrueType subset -- the submission format
+    svg  : vector, editable in Illustrator/Inkscape
+    html : standalone offline interactive HTML5 Canvas viewer (zoom/pan,
+           box-zoom, O(1) dot click inspector, search, CSV/PNG export, zero
+           DOM-per-dot memory bloat even at 100,000+ points)
 
     svg_text="none" keeps text as <text> elements (editable and searchable, but
     the opener needs the font installed). svg_text="path" converts glyphs to
     outlines: renders identically anywhere, no longer editable as text.
 
+    data : optional DataFrame or dict mapping artist/axes/label -> DataFrame,
+           embedded into the interactive HTML inspector (or attach directly on
+           an artist with `attach_point_data(artist, df)`).
+
     For dense scatter plots pass rasterized=True to the plotting call first --
     see rasterize_dense() -- or vector files balloon (one XML element per point).
+    The interactive HTML stays fully clickable even after rasterize_dense(ax).
     """
     import matplotlib as mpl
     written = []
@@ -89,8 +116,40 @@ def save_figure(fig, stem, outdir="figures", formats=("png", "pdf", "svg"),
         sub = os.path.join(outdir, fmt)
         os.makedirs(sub, exist_ok=True)
         path = os.path.join(sub, f"{stem}.{fmt}")
-        with mpl.rc_context({"svg.fonttype": svg_text}):
-            fig.savefig(path, dpi=dpi, bbox_inches="tight")
+        if fmt == "html":
+            export_interactive_html(
+                fig,
+                path,
+                stem=stem,
+                data=data,
+                title=title,
+                subtitle=subtitle,
+                notes=notes,
+                metadata=metadata,
+                compress=html_compress,
+            )
+        else:
+            with mpl.rc_context({"svg.fonttype": svg_text}):
+                try:
+                    fig.savefig(path, dpi=dpi, bbox_inches="tight")
+                except RuntimeError as exc:
+                    # FreeType 2.14.x + Matplotlib 3.11 Agg can raise
+                    # "FT_Render_Glyph ... raster overflow" on PNG export even
+                    # when PDF/SVG succeed cleanly. Fall back to rendering the
+                    # exact vector PDF via pypdfium2 at the requested DPI.
+                    if fmt == "png" and "FT_Render_Glyph" in str(exc):
+                        import io
+                        import pypdfium2
+                        buf = io.BytesIO()
+                        fig.savefig(buf, format="pdf", dpi=dpi, bbox_inches="tight")
+                        doc = pypdfium2.PdfDocument(buf.getvalue())
+                        try:
+                            pil_img = doc[0].render(scale=dpi / 72.0).to_pil()
+                            pil_img.save(path, dpi=(dpi, dpi))
+                        finally:
+                            doc.close()
+                    else:
+                        raise
         written.append(path)
         if verbose:
             print(f"  wrote {path}  ({os.path.getsize(path)/1000:.0f} kB)")

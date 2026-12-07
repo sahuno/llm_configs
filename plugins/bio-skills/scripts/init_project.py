@@ -120,7 +120,7 @@ def _ml_dirs():
 def _results_dirs(genome):
     """Starter results directory with figures subdirs.
 
-    Real runs use results/{date}_{genome}_{description}/figures/{png,pdf,svg}.
+    Real runs use results/{date}_{genome}_{description}/figures/{png,pdf,svg,html}.
     We create a placeholder v1 to show the pattern.
     """
     today = datetime.now().strftime("%Y%m%d")
@@ -130,6 +130,7 @@ def _results_dirs(genome):
         f"{base}/figures/png",
         f"{base}/figures/pdf",
         f"{base}/figures/svg",
+        f"{base}/figures/html",
     ]
 
 
@@ -271,7 +272,7 @@ def _readme_content(project_name, genome, project_type):
 ├── src/                        # analysis scripts (numbered: 01_, 02_, ...)
 ├── results/
 │   └── {results_date}_{genome}_v1/  # one dir per run
-│       └── figures/{{png,pdf,svg}}/
+│       └── figures/{{png,pdf,svg,html}}/
 ├── workflows/wf_snakemake/     # Snakefile, configs, profiles, rules
 ├── softwares/containers/       # .def files and third-party images
 ├── logs/                       # timestamped script logs
@@ -282,7 +283,7 @@ def _readme_content(project_name, genome, project_type):
 
 ```bash
 # Create a new results directory for each run:
-mkdir -p results/$(date +%Y%m%d)_{genome}_<description>/figures/{{png,pdf,svg}}
+mkdir -p results/$(date +%Y%m%d)_{genome}_<description>/figures/{{png,pdf,svg,html}}
 ```
 """
 

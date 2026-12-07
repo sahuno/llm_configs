@@ -48,7 +48,7 @@ stripped on pull and gitignored. The app regenerates both.
 |---|---|
 | `artifact-provenance-audit` | Establishes that every saved artifact has a runnable producer and that the repo executes from a clean checkout |
 | `pinned-reference-snapshot` | Pins an external reference resource to a vendored, checksummed snapshot so results cannot shift under a database release |
-| `lab-figure-format` | The house style itself — typeface, widths, point ladders, multi-format export, with `operon_arial.mplstyle` |
+| `lab-figure-format` | The house style itself — typeface, widths, point ladders, 4-format export (PNG, PDF, SVG, and memory-safe interactive HTML), with `operon_arial.mplstyle` and `lab_figure_format.R` |
 | `print-plate-assembly` | Assembles finished panels onto a printable sheet with a manifest and legend — and is where the house style is imposed |
 
 ## Where the house style is enforced

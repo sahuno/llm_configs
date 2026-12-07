@@ -30,6 +30,9 @@ with tempfile.TemporaryDirectory() as tmp:
         check("has a Status section", "## Status" in body)
     check("still writes README/config/sample_sheet",
           all((root / f).exists() for f in ("README.md", "config.yaml", "sample_sheet.tsv")))
+    fig_dirs = list((root / "results").glob("*_hg38_v1/figures/*"))
+    check("scaffolds all four figure subdirs (png, pdf, svg, html)",
+          {d.name for d in fig_dirs} >= {"png", "pdf", "svg", "html"})
 
 with tempfile.TemporaryDirectory() as tmp:
     r = scaffold(tmp, "--name", "pipe", "--type", "pipeline",

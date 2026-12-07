@@ -6,7 +6,7 @@
 #          a WIDE TSV (one row per sample, one column per assay).
 #
 # Input  : wide TSV (see 01_generate_mock_cohort.R); path via --input
-# Output : <outdir>/{pdf,png,svg}/<name>.{pdf,png,svg}
+# Output : <outdir>/{pdf,png,svg,html}/<name>.{pdf,png,svg,html}
 #
 # Usage (examples):
 #   Rscript scripts/02_plot_cohort_heatmap.R --input data/cohort_wide.tsv
@@ -45,7 +45,7 @@ option_list <- list(
               help = "Wide TSV (one row per sample). [required]",
               metavar = "FILE"),
   make_option(c("-o", "--outdir"), type = "character", default = "results",
-              help = "Output root directory (will get pdf/, png/, svg/ subdirs) [%default]",
+              help = "Output root directory (will get pdf/, png/, svg/, html/ subdirs) [%default]",
               metavar = "DIR"),
   make_option(c("-n", "--name"), type = "character",
               default = "cohort_overview_heatmap",
@@ -89,7 +89,9 @@ option_list <- list(
   make_option("--no-pdf", action = "store_true", default = FALSE,
               help = "Skip PDF export"),
   make_option("--no-svg", action = "store_true", default = FALSE,
-              help = "Skip SVG export")
+              help = "Skip SVG export"),
+  make_option("--no-html", action = "store_true", default = FALSE,
+              help = "Skip interactive HTML export")
 )
 opt <- parse_args(OptionParser(
   usage       = "Rscript %prog --input <wide.tsv> [options]",
@@ -139,7 +141,7 @@ if (.has_showtext) {
 
 # ---- paths ------------------------------------------------------------------
 res_dir <- normalizePath(opt$outdir, mustWork = FALSE)
-for (d in file.path(res_dir, c("pdf", "png", "svg"))) {
+for (d in file.path(res_dir, c("pdf", "png", "svg", "html"))) {
   dir.create(d, showWarnings = FALSE, recursive = TRUE)
 }
 
@@ -389,6 +391,101 @@ if (!opt[["no-svg"]]) {
   } else {
     message("Note: install `svglite` for a true SVG export; skipping SVG.")
   }
+}
+
+if (!opt[["no-html"]]) {
+  p <- file.path(res_dir, "html", paste0(stem, ".html"))
+  # Zero-CDN standalone interactive Canvas cohort heatmap (zoom, pan, search, cell click)
+  .js_esc <- function(x) {
+    x <- ifelse(is.na(x), "", as.character(x))
+    x <- gsub("\\\\", "\\\\\\\\", x)
+    x <- gsub("\"", "\\\\\"", x)
+    x <- gsub("[\r\n]", " ", x)
+    paste0("\"", x, "\"")
+  }
+  .js_arr <- function(x) paste0("[", paste(.js_esc(x), collapse = ","), "]")
+  mat_ord <- presence_mat[, patient_order, drop = FALSE]
+  site_ord <- site_mat[, patient_order, drop = FALSE]
+  row_blocks <- as.character(row_assay)
+  row_slots <- as.integer(sub("^.*\\|", "", rownames(mat_ord)))
+  mat_rows_js <- vapply(seq_len(nrow(mat_ord)), function(i) .js_arr(mat_ord[i, ]), character(1))
+  site_rows_js <- vapply(seq_len(nrow(site_ord)), function(i) .js_arr(site_ord[i, ]), character(1))
+  panno_js <- vapply(patient_cols, function(cc) {
+    paste0(.js_esc(cc), ":", .js_arr(as.character(patient_anno[[cc]])))
+  }, character(1))
+  col_map_js <- paste(
+    sprintf("%s:%s", .js_esc(names(presence_cols)), .js_esc(unname(presence_cols))),
+    collapse = ","
+  )
+  payload_json <- paste0(
+    "{",
+    "\"stem\":", .js_esc(stem), ",",
+    "\"patients\":", .js_arr(patient_order), ",",
+    "\"assays\":", .js_arr(assays), ",",
+    "\"rowAssay\":", .js_arr(row_blocks), ",",
+    "\"rowSlot\":[", paste(row_slots, collapse = ","), "],",
+    "\"matrix\":[", paste(mat_rows_js, collapse = ","), "],",
+    "\"sites\":[", paste(site_rows_js, collapse = ","), "],",
+    "\"patientCols\":", .js_arr(patient_cols), ",",
+    "\"patientAnno\":{", paste(panno_js, collapse = ","), "},",
+    "\"colors\":{", col_map_js, "}",
+    "}"
+  )
+  html_doc <- paste0(
+'<!DOCTYPE html><html lang="en" data-theme="light"><head><meta charset="utf-8">',
+'<meta name="viewport" content="width=device-width,initial-scale=1">',
+'<meta name="page-check" content="skip">',
+'<title>', stem, ' — Interactive Cohort Overview</title><style>',
+':root{--bg:#f5f7fa;--surface:#fff;--s2:#f1f5f9;--bd:#d8e1ec;--tx:#0f172a;--mu:#475569;--ac:#0072b2;--hi:#d55e00}',
+'html[data-theme="dark"]{--bg:#0c1320;--surface:#131e30;--s2:#19263c;--bd:#25354f;--tx:#e5ece2;--mu:#b5c3bc;--ac:#7c9fc4;--hi:#ebae7e}',
+'*{box-sizing:border-box}html,body{margin:0;height:100%;font-family:Arial,Helvetica,sans-serif;background:var(--bg);color:var(--tx);font-size:13px;overflow:hidden}',
+'.app{display:flex;flex-direction:column;height:100vh}.bar{display:flex;align-items:center;gap:8px;padding:8px 14px;background:var(--surface);border-bottom:1px solid var(--bd);flex-wrap:wrap}',
+'.btn{padding:5px 9px;border:1px solid var(--bd);border-radius:6px;background:var(--surface);color:var(--tx);cursor:pointer;font-size:12px}.btn:hover{border-color:var(--ac)}',
+'input{padding:5px 9px;border:1px solid var(--bd);border-radius:6px;background:var(--s2);color:var(--tx);font-size:12px;width:200px}',
+'.main{display:flex;flex:1;min-height:0}.stage{flex:1;padding:10px;position:relative;min-width:0}canvas{width:100%;height:100%;background:var(--surface);border:1px solid var(--bd);border-radius:8px;cursor:grab;display:block}',
+'.side{width:300px;background:var(--surface);border-left:1px solid var(--bd);padding:12px;overflow:auto}.kv{width:100%;border-collapse:collapse;font-size:12px}',
+'.kv th{text-align:left;color:var(--mu);padding:4px 6px 4px 0;border-bottom:1px solid var(--bd)}.kv td{padding:4px 0;font-family:monospace;border-bottom:1px solid var(--bd)}',
+'</style></head><body><div class="app"><div class="bar"><b>', stem, '</b>',
+'<input id="q" type="search" placeholder="Search patient / site / signature">',
+'<button class="btn" id="zi">+</button><button class="btn" id="zo">−</button>',
+'<button class="btn" id="btn-reset">Reset View</button>',
+'<button class="btn" id="th">◐</button></div>',
+'<div class="main"><div class="stage"><canvas id="cv"></canvas></div>',
+'<aside class="side"><h3 style="margin:0 0 8px;font-size:13px">Cell Inspector</h3>',
+'<div id="info" style="color:var(--mu)">Click any cell to inspect patient, assay, slot, site, and annotations. Scroll to zoom, drag to pan.</div>',
+'</aside></div></div>',
+'<script id="d" type="application/json">', payload_json, '</script><script>',
+'const D=JSON.parse(document.getElementById("d").textContent),cv=document.getElementById("cv"),ctx=cv.getContext("2d"),info=document.getElementById("info");',
+'let tx=0,ty=0,sc=1,drag=null,sel=null,q="";',
+'const nR=D.matrix.length,nC=D.patients.length,padL=92,padT=24,padB=62,padR=16;',
+'function cellBox(){const w=cv.clientWidth,h=cv.clientHeight;return{w,h,cw:Math.max(3,(w-padL-padR)/Math.max(1,nC)),ch:Math.max(4,(h-padT-padB)/Math.max(1,nR))};}',
+'function draw(){const dpr=Math.min(window.devicePixelRatio||1,2),w=cv.clientWidth,h=cv.clientHeight;cv.width=w*dpr;cv.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);',
+'ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue("--surface");ctx.fillRect(0,0,w,h);',
+'const b=cellBox(),cw=b.cw*sc,ch=b.ch*sc,x0=padL+tx,y0=padT+ty;',
+'ctx.save();ctx.beginPath();ctx.rect(padL,padT,w-padL-padR,h-padT-padB);ctx.clip();',
+'for(let r=0;r<nR;r++){const y=y0+r*ch;if(y+ch<padT||y>h-padB)continue;for(let c=0;c<nC;c++){const x=x0+c*cw;if(x+cw<padL||x>w-padR)continue;',
+'const v=D.matrix[r][c];ctx.fillStyle=D.colors[v]||"#eee";ctx.fillRect(x,y,Math.max(1,cw-0.6),Math.max(1,ch-0.6));',
+'if(q&&D.patients[c].toLowerCase().includes(q)){ctx.strokeStyle="#d55e00";ctx.lineWidth=1.5;ctx.strokeRect(x,y,cw,ch);}}}',
+'if(sel){ctx.strokeStyle="#d55e00";ctx.lineWidth=2;ctx.strokeRect(x0+sel.c*cw,y0+sel.r*ch,cw,ch);}ctx.restore();',
+'ctx.fillStyle=getComputedStyle(document.documentElement).getPropertyValue("--tx");ctx.font="11px Arial";ctx.textAlign="right";ctx.textBaseline="middle";',
+'let lastA="";for(let r=0;r<nR;r++){if(D.rowAssay[r]!==lastA){lastA=D.rowAssay[r];const y=y0+r*ch+ch/2;if(y>=padT&&y<=h-padB)ctx.fillText(lastA,padL-6,y);}}}',
+'cv.addEventListener("wheel",e=>{e.preventDefault();const f=e.deltaY>0?0.86:1.16;sc=Math.max(0.5,Math.min(20,sc*f));draw();},{passive:false});',
+'cv.addEventListener("pointerdown",e=>{drag={x:e.clientX,y:e.clientY,tx,ty,m:false};cv.setPointerCapture(e.pointerId);});',
+'cv.addEventListener("pointermove",e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>3)drag.m=true;if(drag.m){tx=drag.tx+dx;ty=drag.ty+dy;draw();}});',
+'cv.addEventListener("pointerup",e=>{if(!drag)return;const wasDrag=drag.m;drag=null;if(wasDrag)return;const rc=cv.getBoundingClientRect(),mx=e.clientX-rc.left,my=e.clientY-rc.top,b=cellBox();',
+'const c=Math.floor((mx-padL-tx)/(b.cw*sc)),r=Math.floor((my-padT-ty)/(b.ch*sc));if(r>=0&&r<nR&&c>=0&&c<nC){sel={r,c};',
+'const rows=[["Patient",D.patients[c]],["Assay",D.rowAssay[r]],["Slot",D.rowSlot[r]],["Status",D.matrix[r][c]],["Site",D.sites[r][c]||"NA"]];',
+'for(const k of D.patientCols)rows.push([k,D.patientAnno[k][c]||"NA"]);',
+'info.innerHTML="<table class=kv>"+rows.map(([k,v])=>"<tr><th>"+k+"</th><td>"+v+"</td></tr>").join("")+"</table>";draw();}});',
+'document.getElementById("zi").onclick=()=>{sc=Math.min(20,sc*1.3);draw();};',
+'document.getElementById("zo").onclick=()=>{sc=Math.max(0.5,sc/1.3);draw();};',
+'document.getElementById("btn-reset").onclick=()=>{tx=0;ty=0;sc=1;sel=null;q="";document.getElementById("q").value="";draw();};',
+'document.getElementById("th").onclick=()=>{const h=document.documentElement;h.setAttribute("data-theme",h.getAttribute("data-theme")==="dark"?"light":"dark");draw();};',
+'document.getElementById("q").oninput=e=>{q=e.target.value.trim().toLowerCase();draw();};',
+'window.onresize=draw;draw();</script></body></html>'
+  )
+  writeLines(html_doc, p, useBytes = TRUE)
+  written <- c(written, p)
 }
 
 message("Wrote:\n  ", paste(written, collapse = "\n  "))
