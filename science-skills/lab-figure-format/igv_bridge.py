@@ -575,6 +575,82 @@ IGV_DRAWER_CSS = r"""
   margin: 4px 0;
   user-select: all;
 }
+.igv-marks-bar {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.igv-marks-bar.has-marks { display: flex; }
+.igv-mark-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.igv-mark-chip:hover { border-color: var(--accent); }
+.igv-mark-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+.igv-mark-del {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 12px;
+  line-height: 1;
+}
+.igv-mark-del:hover { color: #d55e00; }
+.igv-mark-pop {
+  display: none;
+  position: absolute;
+  top: 38px;
+  right: 12px;
+  z-index: 45;
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.24);
+  padding: 10px 12px;
+  font-size: 11.5px;
+  color: var(--text);
+}
+.igv-mark-pop.open { display: block; }
+.igv-mark-pop input {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11.5px;
+  margin: 6px 0 8px;
+}
+.igv-verdict-row { display: flex; gap: 5px; flex-wrap: wrap; margin: 5px 0; }
+.igv-verdict-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+.igv-verdict-btn.active { border-color: var(--accent); background: var(--accent-soft); font-weight: 700; }
 body.embedded .igv-drawer { height: 220px; }
 """
 
@@ -608,9 +684,30 @@ IGV_DRAWER_HTML = r"""
             <option value="READ_STRAND">Read strand</option>
             <option value="BASE_MODIFICATION">5mC / 5hmC</option>
           </select>
+          <div class="btn-group" id="igv-tools-group" role="group" aria-label="IGV inspection tools">
+            <button class="btn active" id="igv-btn-xhair" title="Toggle live vertical crosshair & depth readout (Shift+Click on tracks to drop a guide)" style="font-size:11px;padding:3px 7px">⊕ Crosshair</button>
+            <button class="btn" id="igv-btn-locky" title="Lock coverage Y-axis ceiling while panning/zooming" style="font-size:11px;padding:3px 7px">Lock Y</button>
+            <button class="btn" id="igv-btn-mark" title="Bookmark this exact view with a verdict and note" style="font-size:11px;padding:3px 7px">★ Mark View</button>
+          </div>
           <div class="igv-spacer"></div>
           <button class="btn" id="igv-btn-png-dl" title="Download current IGV view as 2x PNG" style="font-size:11px;padding:3px 7px">Track PNG</button>
           <button class="btn" id="igv-btn-close" title="Close IGV drawer (Esc)" style="font-size:11px;padding:3px 7px">×</button>
+        </div>
+        <div class="igv-marks-bar" id="igv-marks-bar" aria-label="Marked IGV views"></div>
+        <div class="igv-mark-pop" id="igv-mark-pop">
+          <div style="font-weight:700;margin-bottom:2px">Mark Current IGV View</div>
+          <div id="igv-mark-coord" style="font-family:var(--mono);font-size:10.5px;color:var(--accent)"></div>
+          <div class="igv-verdict-row" id="igv-verdict-row">
+            <button type="button" class="igv-verdict-btn active" data-verdict="Real">● Real</button>
+            <button type="button" class="igv-verdict-btn" data-verdict="Artifact">● Artifact</button>
+            <button type="button" class="igv-verdict-btn" data-verdict="Follow-up">● Follow-up</button>
+            <button type="button" class="igv-verdict-btn" data-verdict="Note">● Note</button>
+          </div>
+          <input id="igv-mark-note" type="text" placeholder="Optional note (e.g. 5' LTR start, clean strand bias)">
+          <div style="display:flex;gap:6px">
+            <button class="btn primary" id="igv-mark-save" style="font-size:11px;padding:3px 9px">Save Mark</button>
+            <button class="btn" id="igv-mark-cancel" style="font-size:11px;padding:3px 8px">Cancel</button>
+          </div>
         </div>
         <div class="igv-body" id="igv-body"></div>
         <div class="igv-foot">
@@ -668,7 +765,16 @@ IGV_DRAWER_JS = r"""
     lastLatencyMs: null,
     loadSeq: 0,
     probedOnce: false,
+    crosshairOn: true,
+    lockedYmax: null,
+    trackScroll: {},     // trackIndex -> vertical row scroll offset (px)
+    guides: [],          // pinned genomic vertical guides [{chr, pos}]
+    marks: [],           // bookmarked views [{id, label, chr, ws, we, ts, te, strand, verdict, note, displayMode, colorMode}]
+    markVerdict: "Real",
+    wheelTimer: null,
   };
+  const IGV_MARKS_KEY = `lab_igv_marks:${SCENE.stem || "figure"}`;
+  const VERDICT_COLORS = { Real: "#009e73", Artifact: "#d55e00", "Follow-up": "#0072b2", Note: "#64748b" };
 
   const igvDrawerEl = document.getElementById("igv-drawer");
   const igvBodyEl = document.getElementById("igv-body");
@@ -795,6 +901,98 @@ IGV_DRAWER_JS = r"""
     } else {
       updateOfflineStatusPill();
     }
+    loadSavedMarks();
+    renderMarksBar();
+  }
+
+  function loadSavedMarks() {
+    try {
+      const raw = localStorage.getItem(IGV_MARKS_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr)) igvState.marks = arr;
+      }
+    } catch (_) {}
+  }
+
+  function persistMarks() {
+    try { localStorage.setItem(IGV_MARKS_KEY, JSON.stringify(igvState.marks.slice(0, 200))); } catch (_) {}
+  }
+
+  function renderMarksBar() {
+    const bar = document.getElementById("igv-marks-bar");
+    if (!bar) return;
+    const hasGuides = igvState.guides.length > 0;
+    const hasMarks = igvState.marks.length > 0;
+    bar.classList.toggle("has-marks", hasMarks || hasGuides);
+    if (!hasMarks && !hasGuides) { bar.innerHTML = ""; return; }
+    let html = "";
+    if (hasMarks) {
+      html += `<span style="font-weight:700;color:var(--text-muted);flex-shrink:0">Marks (${igvState.marks.length}):</span>`;
+      html += igvState.marks.map((m, idx) => {
+        const col = VERDICT_COLORS[m.verdict] || "#64748b";
+        const tip = `${m.verdict}${m.note ? ": " + m.note : ""} · ${m.chr}:${m.ws.toLocaleString()}-${m.we.toLocaleString()}`;
+        const shortLbl = m.note ? `${m.verdict}: ${m.note.slice(0, 24)}` : `${m.verdict} · ${m.chr}:${Math.round(m.ws / 1000)}k`;
+        return `<span class="igv-mark-chip" data-mark-jump="${idx}" title="${escapeHtml(tip)}"><span class="igv-mark-dot" style="background:${col}"></span><span>${escapeHtml(shortLbl)}</span><button type="button" class="igv-mark-del" data-mark-del="${idx}" title="Delete mark">×</button></span>`;
+      }).join("");
+      html += `<button type="button" class="btn" id="igv-marks-export" style="font-size:10.5px;padding:1px 7px;flex-shrink:0">Export Marks TSV</button>`;
+    }
+    if (hasGuides) {
+      const gtxt = igvState.guides.length === 2 && igvState.guides[0].chr === igvState.guides[1].chr
+        ? `Guides (${igvState.guides.length}, Δ ${Math.abs(igvState.guides[1].pos - igvState.guides[0].pos).toLocaleString()} bp)`
+        : `Guides (${igvState.guides.length})`;
+      html += `<span style="color:#d55e00;font-family:var(--mono);font-size:10.5px;flex-shrink:0;margin-left:auto">${escapeHtml(gtxt)}</span>`;
+      html += `<button type="button" class="btn" id="igv-guides-clear" style="font-size:10.5px;padding:1px 6px;flex-shrink:0">Clear Guides</button>`;
+    }
+    bar.innerHTML = html;
+    bar.querySelectorAll("[data-mark-jump]").forEach(chip => {
+      chip.addEventListener("click", (ev) => {
+        if (ev.target.closest("[data-mark-del]")) return;
+        const m = igvState.marks[Number(chip.dataset.markJump)];
+        if (!m) return;
+        igvState.activeLocus = {
+          chr: m.chr, start: m.ts, end: m.te, strand: m.strand || "",
+          ws: m.ws, we: m.we, label: m.label, keys: [], snap: null, embedded: null, reportUrl: null, item: state.selected,
+        };
+        igvState.viewWindow = { chr: m.chr, ws: m.ws, we: m.we, ts: m.ts, te: m.te, strand: m.strand || "" };
+        igvState.displayMode = m.displayMode || "squish";
+        igvState.colorMode = m.colorMode || "FIRST_OF_PAIR_STRAND";
+        document.getElementById("igv-display-mode").value = igvState.displayMode;
+        document.getElementById("igv-color-mode").value = igvState.colorMode;
+        igvState.mode = "tracks";
+        igvState.trackScroll = {};
+        loadActiveIgvLocus(true);
+        showToast(`Jumped to mark: ${m.verdict}${m.note ? " — " + m.note : ""}`);
+      });
+    });
+    bar.querySelectorAll("[data-mark-del]").forEach(btn => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        igvState.marks.splice(Number(btn.dataset.markDel), 1);
+        persistMarks();
+        renderMarksBar();
+      });
+    });
+    const expBtn = document.getElementById("igv-marks-export");
+    if (expBtn) expBtn.addEventListener("click", () => {
+      const lines = ["#chrom\tstart\tend\tlocus\tverdict\tnote\twindow\tdisplay\tcolor"];
+      for (const m of igvState.marks) {
+        lines.push([m.chr, m.ts, m.te, m.label, m.verdict, (m.note || "").replace(/\t|\n/g, " "), `${m.chr}:${m.ws}-${m.we}`, m.displayMode, m.colorMode].join("\t"));
+      }
+      const blob = new Blob([lines.join("\n") + "\n"], { type: "text/tab-separated-values" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${SCENE.stem || "figure"}_igv_marks.tsv`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      showToast(`Exported ${igvState.marks.length} marked views`);
+    });
+    const clrG = document.getElementById("igv-guides-clear");
+    if (clrG) clrG.addEventListener("click", () => {
+      igvState.guides = [];
+      renderMarksBar();
+      loadActiveIgvLocus(false);
+    });
   }
 
   function updateOfflineStatusPill() {
@@ -1115,230 +1313,473 @@ IGV_DRAWER_JS = r"""
     const trackAreaH = Math.max(50, H - rulerH - annotH - 4);
     const eachH = tracks.length > 0 ? trackAreaH / tracks.length : trackAreaH;
 
-    // Shaded target locus highlight across all tracks
-    const tx0 = Math.max(leftPad, toX(payload.target_start ?? viewWin.ts));
-    const tx1 = Math.min(leftPad + plotW, toX(payload.target_end ?? viewWin.te));
-    if (tx1 > tx0) {
-      c.fillStyle = targetFill;
-      c.fillRect(tx0, rulerH, tx1 - tx0, H - rulerH);
-      c.strokeStyle = targetStroke;
-      c.lineWidth = 1;
-      c.setLineDash([3, 3]);
-      c.beginPath();
-      c.moveTo(tx0, rulerH); c.lineTo(tx0, H);
-      c.moveTo(tx1, rulerH); c.lineTo(tx1, H);
-      c.stroke();
-      c.setLineDash([]);
-    }
-
-    // Ruler
-    c.fillStyle = laneBg;
-    c.fillRect(0, 0, W, rulerH);
-    c.strokeStyle = borderCol;
-    c.beginPath(); c.moveTo(0, rulerH); c.lineTo(W, rulerH); c.stroke();
-    c.fillStyle = ink;
-    c.font = "600 10px Arial, sans-serif";
-    c.textAlign = "left";
-    c.textBaseline = "middle";
-    c.fillText(`${payload.chr} (${(span / 1000).toFixed(1)} kb)`, 8, rulerH / 2);
-
-    const nTicks = Math.max(2, Math.min(7, Math.floor(plotW / 125)));
-    c.font = "9.5px ui-monospace, Menlo, monospace";
-    c.fillStyle = muted;
-    c.textAlign = "center";
-    let lastTickRight = leftPad;
-    for (let i = 1; i < nTicks; i++) {
-      const pos = Math.round(ws + (span * i) / nTicks);
-      const x = toX(pos);
-      const lbl = plotW < 300 ? `${(pos / 1e6).toFixed(3)}M` : pos.toLocaleString();
-      const tw = c.measureText(lbl).width;
-      if (x - tw / 2 < lastTickRight + 8 || x + tw / 2 > W - rightPad) continue;
-      c.strokeStyle = borderCol;
-      c.beginPath(); c.moveTo(x, rulerH - 5); c.lineTo(x, rulerH); c.stroke();
-      c.fillText(lbl, x, rulerH / 2);
-      lastTickRight = x + tw / 2;
-    }
-
-    // Track hover registry for this canvas
+    // Track hover registry and vertical scroll metrics
     const readBoxes = [];
+    const trackMeta = [];
     const dispMode = igvState.displayMode;
     const colorMode = igvState.colorMode;
+    const effYmaxGlobal = overrideYmax || igvState.lockedYmax || null;
 
-    tracks.forEach((tr, ti) => {
-      const y0 = rulerH + ti * eachH;
-      const ymax = overrideYmax || tr.ymax || 10;
-      const covH = dispMode === "coverage" ? Math.max(24, eachH - 8) : Math.min(Math.max(22, eachH * 0.36), 46);
-      const readsY0 = y0 + covH + 4;
-      const readsH = Math.max(0, eachH - covH - 8);
+    function drawAll(dragDx = 0, hoverX = null, hoverY = null, rulerSel = null) {
+      readBoxes.length = 0;
+      trackMeta.length = 0;
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c.fillStyle = bg;
+      c.fillRect(0, 0, W, H);
 
-      // Divider
-      c.strokeStyle = borderCol;
-      c.beginPath(); c.moveTo(0, y0 + eachH); c.lineTo(W, y0 + eachH); c.stroke();
+      const pToX = (pos) => leftPad + ((pos - ws) / span) * plotW + dragDx;
+      const xToPos = (px) => Math.round(ws + ((px - leftPad - dragDx) / plotW) * span);
 
-      // Left label gutter
-      c.fillStyle = laneBg;
-      c.fillRect(0, y0, leftPad - 2, eachH - 1);
-      c.fillStyle = ink;
-      c.font = "700 10.5px Arial, sans-serif";
-      c.textAlign = "left";
-      c.textBaseline = "top";
-      const tname = tr.name.length > 16 ? tr.name.slice(0, 15) + "…" : tr.name;
-      c.fillText(tname, 8, y0 + 5);
-      c.fillStyle = muted;
-      c.font = "9.5px ui-monospace, Menlo, monospace";
-      c.fillText(`[0–${ymax}]`, 8, y0 + 19);
-      c.fillText(`n=${(tr.n_reads || 0).toLocaleString()}`, 8, y0 + 31);
-      if (eachH >= 52 && tr.n_mapq0 > 0) {
-        c.fillText(`MQ0:${tr.n_mapq0}`, 8, y0 + 43);
-      }
+      // Clip plot data region horizontally so dragging never bleeds over the left gutter
+      c.save();
+      c.beginPath();
+      c.rect(leftPad, rulerH, plotW, H - rulerH);
+      c.clip();
 
-      // Coverage histogram (stacked + and - strand)
-      const covP = tr.cov_p || [];
-      const covM = tr.cov_m || [];
-      const nb = Math.max(covP.length, covM.length);
-      if (nb > 0) {
-        const bw = plotW / nb;
-        const baseY = y0 + covH;
-        for (let i = 0; i < nb; i++) {
-          const vp = covP[i] || 0;
-          const vm = covM[i] || 0;
-          if (vp + vm <= 0) continue;
-          const x = leftPad + i * bw;
-          const hp = Math.min(covH - 2, (vp / ymax) * (covH - 2));
-          const hm = Math.min(covH - 2 - hp, (vm / ymax) * (covH - 2));
-          if (hp > 0) {
-            c.fillStyle = plusCol;
-            c.globalAlpha = 0.78;
-            c.fillRect(x, baseY - hp, Math.max(1, bw + 0.3), hp);
-          }
-          if (hm > 0) {
-            c.fillStyle = minusCol;
-            c.globalAlpha = 0.78;
-            c.fillRect(x, baseY - hp - hm, Math.max(1, bw + 0.3), hm);
-          }
-        }
-        c.globalAlpha = 1;
-        // Sashimi splice-junction arcs along coverage baseline
-        const juncs = tr.junctions || [];
-        for (const [js, je, jcnt, jst] of juncs.slice(0, 18)) {
-          const x1 = toX(js);
-          const x2 = toX(je);
-          if (x2 - x1 < 4) continue;
-          const arcH = Math.min(covH * 0.75, 6 + Math.log2(jcnt + 1) * 3.5);
-          c.strokeStyle = jst ? minusCol : plusCol;
-          c.globalAlpha = 0.45;
-          c.lineWidth = Math.min(2.2, 0.7 + Math.log10(jcnt + 1) * 0.8);
-          c.beginPath();
-          c.moveTo(x1, baseY);
-          c.quadraticCurveTo((x1 + x2) / 2, baseY - arcH, x2, baseY);
-          c.stroke();
-        }
-        c.globalAlpha = 1;
+      // Shaded target locus highlight across all tracks
+      const tx0 = Math.max(leftPad, pToX(payload.target_start ?? viewWin.ts));
+      const tx1 = Math.min(leftPad + plotW, pToX(payload.target_end ?? viewWin.te));
+      if (tx1 > tx0) {
+        c.fillStyle = targetFill;
+        c.fillRect(tx0, rulerH, tx1 - tx0, H - rulerH);
+        c.strokeStyle = targetStroke;
         c.lineWidth = 1;
+        c.setLineDash([3, 3]);
+        c.beginPath();
+        c.moveTo(tx0, rulerH); c.lineTo(tx0, H);
+        c.moveTo(tx1, rulerH); c.lineTo(tx1, H);
+        c.stroke();
+        c.setLineDash([]);
+      }
+      c.restore();
+
+      // Ruler
+      c.fillStyle = laneBg;
+      c.fillRect(0, 0, W, rulerH);
+      c.strokeStyle = borderCol;
+      c.beginPath(); c.moveTo(0, rulerH); c.lineTo(W, rulerH); c.stroke();
+      c.fillStyle = ink;
+      c.font = "600 10px Arial, sans-serif";
+      c.textAlign = "left";
+      c.textBaseline = "middle";
+      c.fillText(`${payload.chr} (${(span / 1000).toFixed(1)} kb)`, 8, rulerH / 2);
+
+      const nTicks = Math.max(2, Math.min(7, Math.floor(plotW / 125)));
+      c.font = "9.5px ui-monospace, Menlo, monospace";
+      c.fillStyle = muted;
+      c.textAlign = "center";
+      let lastTickRight = leftPad;
+      for (let i = 1; i < nTicks; i++) {
+        const x = leftPad + (plotW * i) / nTicks;
+        const pos = xToPos(x);
+        const lbl = plotW < 300 ? `${(pos / 1e6).toFixed(3)}M` : pos.toLocaleString();
+        const tw = c.measureText(lbl).width;
+        if (x - tw / 2 < lastTickRight + 8 || x + tw / 2 > W - rightPad) continue;
+        c.strokeStyle = borderCol;
+        c.beginPath(); c.moveTo(x, rulerH - 5); c.lineTo(x, rulerH); c.stroke();
+        c.fillText(lbl, x, rulerH / 2);
+        lastTickRight = x + tw / 2;
       }
 
-      // Read pileup
-      if (dispMode !== "coverage" && readsH >= 10 && tr.reads && tr.reads.length > 0) {
-        const rowH = dispMode === "collapse" ? 2.5 : Math.max(3, Math.min(6, readsH / Math.max(6, Math.min(tr.n_rows || 10, 26))));
-        const maxRows = Math.max(1, Math.floor(readsH / (rowH + 1)));
-        for (const rd of tr.reads) {
-          if (rd.r >= maxRows) continue;
-          const ry = readsY0 + rd.r * (rowH + 1);
-          const rx0 = Math.max(leftPad, toX(rd.s));
-          const rx1 = Math.min(leftPad + plotW, toX(rd.e));
-          if (rx1 <= rx0) continue;
-          const alpha = rd.mq === 0 ? 0.32 : 0.88;
-          let rcol = rd.st ? minusCol : plusCol;
-          if (colorMode === "BASE_MODIFICATION") rcol = isDark ? "#64748b" : "#94a3b8";
-          c.globalAlpha = alpha;
-          // Intron connector line across spliced blocks
-          if (rd.b && rd.b.length > 1) {
-            c.strokeStyle = rcol;
-            c.lineWidth = 0.9;
-            c.beginPath();
-            c.moveTo(rx0, ry + rowH / 2);
-            c.lineTo(rx1, ry + rowH / 2);
-            c.stroke();
-            c.fillStyle = rcol;
-            for (const [bs, be] of rd.b) {
-              const bx0 = Math.max(leftPad, toX(bs));
-              const bx1 = Math.min(leftPad + plotW, toX(be));
-              if (bx1 > bx0) c.fillRect(bx0, ry, Math.max(1.2, bx1 - bx0), rowH);
-            }
-          } else {
-            c.fillStyle = rcol;
-            c.fillRect(rx0, ry, Math.max(1.5, rx1 - rx0), rowH);
-          }
-          // Base modification ticks (Red = 5mC methylated >= 128, Blue = unmethylated, Teal = 5hmC)
-          if (rd.m && rd.m.length > 0) {
-            c.globalAlpha = 0.95;
-            for (const [mp, mq, isHmc] of rd.m) {
-              const mx = toX(mp);
-              if (mx < leftPad || mx > leftPad + plotW) continue;
-              c.fillStyle = isHmc ? "#009e73" : (mq >= 128 ? "#dc2626" : "#2563eb");
-              c.fillRect(mx - 0.8, ry, 1.8, rowH);
-            }
-          }
-          if (readBoxes.length < 600) {
-            readBoxes.push({ x0: rx0, y0: ry, x1: rx1, y1: ry + rowH, rd, track: tr.name });
-          }
-        }
-        c.globalAlpha = 1;
-      }
-    });
+      tracks.forEach((tr, ti) => {
+        const y0 = rulerH + ti * eachH;
+        const ymax = effYmaxGlobal || tr.ymax || 10;
+        const covH = dispMode === "coverage" ? Math.max(24, eachH - 8) : Math.min(Math.max(22, eachH * 0.36), 46);
+        const readsY0 = y0 + covH + 4;
+        const readsH = Math.max(0, eachH - covH - 8);
+        const rowH = dispMode === "collapse" ? 2.5 : Math.max(3.5, Math.min(6, readsH / Math.max(6, Math.min(tr.n_rows || 10, 22))));
+        const rowStep = rowH + 1;
+        const totalRowsH = (tr.n_rows || 0) * rowStep;
+        const maxScroll = Math.max(0, totalRowsH - readsH + 4);
+        const curScroll = Math.max(0, Math.min(maxScroll, igvState.trackScroll[ti] || 0));
+        igvState.trackScroll[ti] = curScroll;
+        trackMeta.push({ ti, y0, y1: y0 + eachH, readsY0, readsH, maxScroll, tr, ymax });
 
-    // Annotation tracks (Genes + RetroEM / RepeatMasker BED)
-    if (annots.length > 0) {
-      const ayStart = rulerH + trackAreaH + 2;
-      const aRowH = Math.max(14, (H - ayStart - 2) / annots.length);
-      annots.forEach((an, ai) => {
-        const ay = ayStart + ai * aRowH;
+        // Divider
+        c.strokeStyle = borderCol;
+        c.beginPath(); c.moveTo(0, y0 + eachH); c.lineTo(W, y0 + eachH); c.stroke();
+
+        // Left label gutter
         c.fillStyle = laneBg;
-        c.fillRect(0, ay, leftPad - 2, aRowH);
-        c.fillStyle = muted;
-        c.font = "600 9.5px Arial, sans-serif";
+        c.fillRect(0, y0, leftPad - 2, eachH - 1);
+        c.fillStyle = ink;
+        c.font = "700 10.5px Arial, sans-serif";
         c.textAlign = "left";
-        c.textBaseline = "middle";
-        c.fillText(an.name.slice(0, 16), 8, ay + aRowH / 2);
-        const midY = ay + aRowH / 2;
-        for (const ft of an.features.slice(0, 40)) {
-          const fx0 = Math.max(leftPad, toX(ft.s));
-          const fx1 = Math.min(leftPad + plotW, toX(ft.e));
-          if (fx1 <= fx0) continue;
-          const col = ft.color || an.color || "#2c5f8a";
-          c.strokeStyle = col;
-          c.fillStyle = col;
-          c.lineWidth = 1.2;
-          c.beginPath(); c.moveTo(fx0, midY); c.lineTo(fx1, midY); c.stroke();
-          if (ft.blocks && ft.blocks.length > 0) {
-            for (const [bs, be] of ft.blocks) {
-              const bx0 = Math.max(leftPad, toX(bs));
-              const bx1 = Math.min(leftPad + plotW, toX(be));
-              if (bx1 > bx0) c.fillRect(bx0, midY - 3.5, Math.max(1.5, bx1 - bx0), 7);
-            }
-          } else {
-            c.fillRect(fx0, midY - 3.5, Math.max(2, fx1 - fx0), 7);
-          }
-          if (ft.name && (fx1 - fx0) > 40) {
-            c.font = "9px Arial, sans-serif";
-            c.fillStyle = ink;
-            c.textAlign = "left";
-            c.fillText(ft.name.slice(0, 22), fx0 + 2, midY - 5.5);
+        c.textBaseline = "top";
+        const tname = tr.name.length > 16 ? tr.name.slice(0, 15) + "…" : tr.name;
+        c.fillText(tname, 8, y0 + 5);
+        c.fillStyle = muted;
+        c.font = "9.5px ui-monospace, Menlo, monospace";
+        c.fillText(`[0–${ymax}]${igvState.lockedYmax ? " 🔒" : ""}`, 8, y0 + 19);
+        c.fillText(`n=${(tr.n_reads || 0).toLocaleString()}`, 8, y0 + 31);
+        let modCount = 0;
+        if (colorMode === "BASE_MODIFICATION" && tr.reads) {
+          for (const rd of tr.reads) if (rd.m && rd.m.length) modCount += rd.m.length;
+        }
+        if (eachH >= 52) {
+          if (colorMode === "BASE_MODIFICATION" && modCount === 0 && (tr.n_reads || 0) > 0) {
+            c.fillStyle = "#d97706";
+            c.fillText("no MM/ML", 8, y0 + 43);
+            c.fillStyle = muted;
+          } else if (tr.n_mapq0 > 0) {
+            c.fillText(`MQ0:${tr.n_mapq0}`, 8, y0 + 43);
           }
         }
+
+        // Clip plot lane horizontally + vertically
+        c.save();
+        c.beginPath();
+        c.rect(leftPad, y0, plotW, eachH - 1);
+        c.clip();
+
+        // Coverage histogram
+        const covP = tr.cov_p || [];
+        const covM = tr.cov_m || [];
+        const nb = Math.max(covP.length, covM.length);
+        if (nb > 0) {
+          const bw = plotW / nb;
+          const baseY = y0 + covH;
+          for (let i = 0; i < nb; i++) {
+            const vp = covP[i] || 0;
+            const vm = covM[i] || 0;
+            if (vp + vm <= 0) continue;
+            const x = leftPad + i * bw + dragDx;
+            if (x + bw < leftPad || x > leftPad + plotW) continue;
+            const hp = Math.min(covH - 2, (vp / ymax) * (covH - 2));
+            const hm = Math.min(covH - 2 - hp, (vm / ymax) * (covH - 2));
+            if (hp > 0) {
+              c.fillStyle = plusCol;
+              c.globalAlpha = 0.78;
+              c.fillRect(x, baseY - hp, Math.max(1, bw + 0.3), hp);
+            }
+            if (hm > 0) {
+              c.fillStyle = minusCol;
+              c.globalAlpha = 0.78;
+              c.fillRect(x, baseY - hp - hm, Math.max(1, bw + 0.3), hm);
+            }
+          }
+          c.globalAlpha = 1;
+          const juncs = tr.junctions || [];
+          for (const [js, je, jcnt, jst] of juncs.slice(0, 18)) {
+            const x1 = pToX(js);
+            const x2 = pToX(je);
+            if (x2 - x1 < 4) continue;
+            const arcH = Math.min(covH * 0.75, 6 + Math.log2(jcnt + 1) * 3.5);
+            c.strokeStyle = jst ? minusCol : plusCol;
+            c.globalAlpha = 0.45;
+            c.lineWidth = Math.min(2.2, 0.7 + Math.log10(jcnt + 1) * 0.8);
+            c.beginPath();
+            c.moveTo(x1, baseY);
+            c.quadraticCurveTo((x1 + x2) / 2, baseY - arcH, x2, baseY);
+            c.stroke();
+          }
+          c.globalAlpha = 1;
+          c.lineWidth = 1;
+        }
+
+        // Vertically-scrollable read pileup
+        if (dispMode !== "coverage" && readsH >= 10 && tr.reads && tr.reads.length > 0) {
+          c.save();
+          c.beginPath();
+          c.rect(leftPad, readsY0, plotW, readsH);
+          c.clip();
+          for (const rd of tr.reads) {
+            const ry = readsY0 + rd.r * rowStep - curScroll;
+            if (ry + rowH < readsY0 || ry > readsY0 + readsH) continue;
+            const rx0 = Math.max(leftPad, pToX(rd.s));
+            const rx1 = Math.min(leftPad + plotW, pToX(rd.e));
+            if (rx1 <= rx0) continue;
+            const alpha = rd.mq === 0 ? 0.32 : 0.88;
+            let rcol = rd.st ? minusCol : plusCol;
+            if (colorMode === "BASE_MODIFICATION") rcol = isDark ? "#64748b" : "#94a3b8";
+            c.globalAlpha = alpha;
+            if (rd.b && rd.b.length > 1) {
+              c.strokeStyle = rcol;
+              c.lineWidth = 0.9;
+              c.beginPath();
+              c.moveTo(rx0, ry + rowH / 2);
+              c.lineTo(rx1, ry + rowH / 2);
+              c.stroke();
+              c.fillStyle = rcol;
+              for (const [bs, be] of rd.b) {
+                const bx0 = Math.max(leftPad, pToX(bs));
+                const bx1 = Math.min(leftPad + plotW, pToX(be));
+                if (bx1 > bx0) c.fillRect(bx0, ry, Math.max(1.2, bx1 - bx0), rowH);
+              }
+            } else {
+              c.fillStyle = rcol;
+              c.fillRect(rx0, ry, Math.max(1.5, rx1 - rx0), rowH);
+            }
+            if (rd.m && rd.m.length > 0) {
+              c.globalAlpha = 0.95;
+              for (const [mp, mq, isHmc] of rd.m) {
+                const mx = pToX(mp);
+                if (mx < leftPad || mx > leftPad + plotW) continue;
+                c.fillStyle = isHmc ? "#009e73" : (mq >= 128 ? "#dc2626" : "#2563eb");
+                c.fillRect(mx - 0.8, ry, 1.8, rowH);
+              }
+            }
+            if (dragDx === 0 && readBoxes.length < 800) {
+              readBoxes.push({ x0: rx0, y0: ry, x1: rx1, y1: ry + rowH, rd, track: tr.name });
+            }
+          }
+          c.globalAlpha = 1;
+          c.restore();
+
+          // Subtle vertical scrollbar thumb when deeper reads exist
+          if (maxScroll > 2) {
+            const thumbH = Math.max(12, (readsH / (totalRowsH + 4)) * readsH);
+            const thumbY = readsY0 + (curScroll / maxScroll) * (readsH - thumbH);
+            c.fillStyle = isDark ? "rgba(148,163,184,0.45)" : "rgba(71,85,105,0.35)";
+            c.fillRect(leftPad + plotW - 4, thumbY, 3, thumbH);
+          }
+        }
+        c.restore();
       });
+
+      // Annotation tracks
+      if (annots.length > 0) {
+        const ayStart = rulerH + trackAreaH + 2;
+        const aRowH = Math.max(14, (H - ayStart - 2) / annots.length);
+        annots.forEach((an, ai) => {
+          const ay = ayStart + ai * aRowH;
+          c.fillStyle = laneBg;
+          c.fillRect(0, ay, leftPad - 2, aRowH);
+          c.fillStyle = muted;
+          c.font = "600 9.5px Arial, sans-serif";
+          c.textAlign = "left";
+          c.textBaseline = "middle";
+          c.fillText(an.name.slice(0, 16), 8, ay + aRowH / 2);
+          const midY = ay + aRowH / 2;
+          c.save();
+          c.beginPath();
+          c.rect(leftPad, ay, plotW, aRowH);
+          c.clip();
+          for (const ft of an.features.slice(0, 40)) {
+            const fx0 = Math.max(leftPad, pToX(ft.s));
+            const fx1 = Math.min(leftPad + plotW, pToX(ft.e));
+            if (fx1 <= fx0) continue;
+            const col = ft.color || an.color || "#2c5f8a";
+            c.strokeStyle = col;
+            c.fillStyle = col;
+            c.lineWidth = 1.2;
+            c.beginPath(); c.moveTo(fx0, midY); c.lineTo(fx1, midY); c.stroke();
+            if (ft.blocks && ft.blocks.length > 0) {
+              for (const [bs, be] of ft.blocks) {
+                const bx0 = Math.max(leftPad, pToX(bs));
+                const bx1 = Math.min(leftPad + plotW, pToX(be));
+                if (bx1 > bx0) c.fillRect(bx0, midY - 3.5, Math.max(1.5, bx1 - bx0), 7);
+              }
+            } else {
+              c.fillRect(fx0, midY - 3.5, Math.max(2, fx1 - fx0), 7);
+            }
+            if (ft.name && (fx1 - fx0) > 40) {
+              c.font = "9px Arial, sans-serif";
+              c.fillStyle = ink;
+              c.textAlign = "left";
+              c.fillText(ft.name.slice(0, 22), fx0 + 2, midY - 5.5);
+            }
+          }
+          c.restore();
+        });
+      }
+
+      // Pinned vertical genomic guides + 2-guide base-pair measuring tape
+      const chrGuides = igvState.guides.filter(g => g.chr === payload.chr);
+      for (const g of chrGuides) {
+        const gx = pToX(g.pos);
+        if (gx < leftPad || gx > leftPad + plotW) continue;
+        c.strokeStyle = "#d55e00";
+        c.lineWidth = 1.3;
+        c.setLineDash([4, 3]);
+        c.beginPath(); c.moveTo(gx, rulerH); c.lineTo(gx, H); c.stroke();
+        c.setLineDash([]);
+        c.fillStyle = "#d55e00";
+        const glbl = g.pos.toLocaleString();
+        c.font = "700 9px ui-monospace, Menlo, monospace";
+        const gw = c.measureText(glbl).width + 8;
+        const gbx = Math.max(leftPad, Math.min(leftPad + plotW - gw, gx - gw / 2));
+        c.fillRect(gbx, 2, gw, 15);
+        c.fillStyle = "#ffffff";
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillText(glbl, gbx + gw / 2, 9.5);
+      }
+      if (chrGuides.length === 2) {
+        const gx0 = Math.max(leftPad, Math.min(leftPad + plotW, pToX(chrGuides[0].pos)));
+        const gx1 = Math.max(leftPad, Math.min(leftPad + plotW, pToX(chrGuides[1].pos)));
+        const lo = Math.min(gx0, gx1), hi = Math.max(gx0, gx1);
+        if (hi - lo > 4) {
+          c.fillStyle = "rgba(213, 94, 0, 0.10)";
+          c.fillRect(lo, rulerH, hi - lo, H - rulerH);
+          const distLbl = `Δ ${Math.abs(chrGuides[1].pos - chrGuides[0].pos).toLocaleString()} bp`;
+          c.font = "700 9.5px ui-monospace, Menlo, monospace";
+          const dw = c.measureText(distLbl).width + 10;
+          const mid = Math.max(leftPad + dw / 2, Math.min(leftPad + plotW - dw / 2, (lo + hi) / 2));
+          c.fillStyle = "#d55e00";
+          c.fillRect(mid - dw / 2, rulerH + 3, dw, 15);
+          c.fillStyle = "#ffffff";
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillText(distLbl, mid, rulerH + 10.5);
+        }
+      }
+
+      // Ruler drag-to-zoom highlight band
+      if (rulerSel && Math.abs(rulerSel.x1 - rulerSel.x0) > 4) {
+        const rx0 = Math.max(leftPad, Math.min(rulerSel.x0, rulerSel.x1));
+        const rx1 = Math.min(leftPad + plotW, Math.max(rulerSel.x0, rulerSel.x1));
+        c.fillStyle = "rgba(0, 114, 178, 0.16)";
+        c.fillRect(rx0, 0, rx1 - rx0, H);
+        c.strokeStyle = "#0072b2";
+        c.lineWidth = 1.2;
+        c.strokeRect(rx0, 0.5, rx1 - rx0, H - 1);
+        const bpSpan = Math.abs(xToPos(rx1) - xToPos(rx0));
+        const zLbl = `Zoom ${bpSpan >= 1000 ? (bpSpan / 1000).toFixed(2) + " kb" : bpSpan + " bp"}`;
+        c.font = "700 9.5px ui-monospace, Menlo, monospace";
+        const zw = c.measureText(zLbl).width + 10;
+        const zx = Math.max(leftPad, Math.min(leftPad + plotW - zw, (rx0 + rx1) / 2 - zw / 2));
+        c.fillStyle = "#0072b2";
+        c.fillRect(zx, 3, zw, 16);
+        c.fillStyle = "#ffffff";
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillText(zLbl, zx + zw / 2, 11);
+      }
+
+      // Live vertical crosshair + ruler coordinate pill + per-track coverage depth readout
+      if (igvState.crosshairOn && hoverX !== null && hoverX >= leftPad && hoverX <= leftPad + plotW && dragDx === 0 && !rulerSel) {
+        const x = Math.round(hoverX) + 0.5;
+        const pos = xToPos(hoverX);
+        c.strokeStyle = isDark ? "rgba(235, 174, 126, 0.78)" : "rgba(0, 114, 178, 0.72)";
+        c.lineWidth = 1;
+        c.setLineDash([3, 3]);
+        c.beginPath(); c.moveTo(x, rulerH); c.lineTo(x, H); c.stroke();
+        c.setLineDash([]);
+
+        // Coordinate badge on top ruler
+        const cLbl = pos.toLocaleString();
+        c.font = "700 9.5px ui-monospace, Menlo, monospace";
+        const cw2 = c.measureText(cLbl).width + 10;
+        const cx2 = Math.max(leftPad, Math.min(leftPad + plotW - cw2, hoverX - cw2 / 2));
+        c.fillStyle = isDark ? "#7c9fc4" : "#0072b2";
+        c.fillRect(cx2, 2, cw2, 17);
+        c.fillStyle = isDark ? "#0c1320" : "#ffffff";
+        c.textAlign = "center";
+        c.textBaseline = "middle";
+        c.fillText(cLbl, cx2 + cw2 / 2, 10.5);
+
+        // Per-track coverage depth readout at crosshair bin
+        const frac = Math.max(0, Math.min(0.9999, (hoverX - leftPad) / plotW));
+        for (const tm of trackMeta) {
+          const cp = tm.tr.cov_p || [], cm = tm.tr.cov_m || [];
+          const nb = Math.max(cp.length, cm.length);
+          if (!nb) continue;
+          const bi = Math.min(nb - 1, Math.floor(frac * nb));
+          const depth = (cp[bi] || 0) + (cm[bi] || 0);
+          const dLbl = `${depth}×`;
+          c.font = "700 9px ui-monospace, Menlo, monospace";
+          const dw = c.measureText(dLbl).width + 7;
+          const dx = (hoverX + dw + 6 <= leftPad + plotW) ? hoverX + 5 : hoverX - dw - 5;
+          c.fillStyle = isDark ? "rgba(19,30,48,0.9)" : "rgba(255,255,255,0.92)";
+          c.fillRect(dx, tm.y0 + 3, dw, 14);
+          c.strokeStyle = borderCol;
+          c.strokeRect(dx, tm.y0 + 3, dw, 14);
+          c.fillStyle = ink;
+          c.textAlign = "center";
+          c.textBaseline = "middle";
+          c.fillText(dLbl, dx + dw / 2, tm.y0 + 10);
+        }
+      }
     }
 
-    // Hover individual reads for forensic inspection (MAPQ, strand, CIGAR blocks, 5mC)
-    cv.onmousemove = (ev) => {
+    drawAll(0, null, null, null);
+
+    // Interactive hand panning (left/right genomic + up/down read scroll), ruler drag-to-zoom,
+    // wheel zoom at cursor, Shift+Click vertical guides, and forensic read hover tooltip!
+    let dragMode = null; // "pan" | "ruler" | null
+    let dragStartX = 0, dragStartY = 0, dragDx = 0;
+    let dragTrackIdx = -1, dragStartScroll = 0;
+    let rulerSel = null;
+
+    const findTrackAtY = (my) => {
+      for (const tm of trackMeta) if (my >= tm.y0 && my <= tm.y1) return tm;
+      return null;
+    };
+
+    cv.onpointerdown = (ev) => {
+      if (ev.button !== 0) return;
       const r = cv.getBoundingClientRect();
       const mx = ev.clientX - r.left;
       const my = ev.clientY - r.top;
+      if (mx < leftPad) return;
+      if (ev.shiftKey) {
+        // Shift+Click drops a persistent vertical genomic guide (max 2 for measuring bp distance)
+        const pos = Math.round(ws + ((mx - leftPad) / plotW) * span);
+        if (igvState.guides.length >= 2) igvState.guides.shift();
+        igvState.guides.push({ chr: payload.chr, pos });
+        renderMarksBar();
+        drawAll(0, mx, my, null);
+        showToast(`Pinned guide at ${payload.chr}:${pos.toLocaleString()}`);
+        return;
+      }
+      cv.setPointerCapture(ev.pointerId);
+      dragStartX = mx;
+      dragStartY = my;
+      dragDx = 0;
+      if (my <= rulerH) {
+        dragMode = "ruler";
+        rulerSel = { x0: mx, x1: mx };
+        cv.style.cursor = "col-resize";
+      } else {
+        dragMode = "pan";
+        const tm = findTrackAtY(my);
+        dragTrackIdx = tm ? tm.ti : -1;
+        dragStartScroll = tm ? (igvState.trackScroll[tm.ti] || 0) : 0;
+        cv.style.cursor = "grabbing";
+        tooltipEl.style.display = "none";
+      }
+    };
+
+    cv.onpointermove = (ev) => {
+      const r = cv.getBoundingClientRect();
+      const mx = ev.clientX - r.left;
+      const my = ev.clientY - r.top;
+
+      if (dragMode === "ruler") {
+        rulerSel = { x0: dragStartX, x1: Math.max(leftPad, Math.min(leftPad + plotW, mx)) };
+        drawAll(0, null, null, rulerSel);
+        return;
+      }
+      if (dragMode === "pan") {
+        dragDx = mx - dragStartX;
+        const dy = my - dragStartY;
+        if (dragTrackIdx >= 0 && Math.abs(dy) > 2) {
+          igvState.trackScroll[dragTrackIdx] = Math.max(0, dragStartScroll - dy);
+        }
+        drawAll(dragDx, null, null, null);
+        return;
+      }
+
+      // Hover state: crosshair + read tooltip + context-aware cursor
+      if (mx < leftPad) {
+        cv.style.cursor = "default";
+        tooltipEl.style.display = "none";
+        if (igvState.crosshairOn) drawAll(0, null, null, null);
+        return;
+      }
+      if (my <= rulerH) {
+        cv.style.cursor = "col-resize";
+        tooltipEl.style.display = "none";
+        if (igvState.crosshairOn) drawAll(0, mx, my, null);
+        return;
+      }
+      if (igvState.crosshairOn) drawAll(0, mx, my, null);
       let hit = null;
       for (const b of readBoxes) {
         if (mx >= b.x0 && mx <= b.x1 && my >= b.y0 - 1 && my <= b.y1 + 1) { hit = b; break; }
       }
-      cv.style.cursor = hit ? "pointer" : (mx >= leftPad ? "crosshair" : "default");
+      cv.style.cursor = hit ? "grab" : "grab";
       if (hit) {
         const rd = hit.rd;
         const rows = [
@@ -1366,7 +1807,76 @@ IGV_DRAWER_JS = r"""
         tooltipEl.style.display = "none";
       }
     };
-    cv.onmouseleave = () => { tooltipEl.style.display = "none"; };
+
+    cv.onpointerup = (ev) => {
+      if (!dragMode) return;
+      const mode = dragMode;
+      dragMode = null;
+      cv.style.cursor = "grab";
+      if (mode === "ruler" && rulerSel) {
+        const rx0 = Math.min(rulerSel.x0, rulerSel.x1);
+        const rx1 = Math.max(rulerSel.x0, rulerSel.x1);
+        rulerSel = null;
+        if (rx1 - rx0 >= 8 && igvState.mode === "tracks" && igvState.viewWindow) {
+          const nws = Math.max(0, Math.round(ws + ((rx0 - leftPad) / plotW) * span));
+          const nwe = Math.max(nws + 80, Math.round(ws + ((rx1 - leftPad) / plotW) * span));
+          igvState.viewWindow.ws = nws;
+          igvState.viewWindow.we = nwe;
+          loadActiveIgvLocus(true);
+        } else {
+          drawAll(0, null, null, null);
+        }
+        return;
+      }
+      if (mode === "pan") {
+        const shiftedPx = dragDx;
+        dragDx = 0;
+        if (Math.abs(shiftedPx) >= 8 && igvState.mode === "tracks" && igvState.viewWindow) {
+          const deltaBp = Math.round(-(shiftedPx / plotW) * span);
+          const nws = Math.max(0, igvState.viewWindow.ws + deltaBp);
+          const curSpan = igvState.viewWindow.we - igvState.viewWindow.ws;
+          igvState.viewWindow.ws = nws;
+          igvState.viewWindow.we = nws + curSpan;
+          loadActiveIgvLocus(true);
+        } else {
+          drawAll(0, null, null, null);
+        }
+      }
+    };
+
+    cv.onwheel = (ev) => {
+      const r = cv.getBoundingClientRect();
+      const mx = ev.clientX - r.left;
+      const my = ev.clientY - r.top;
+      if (mx < leftPad) return;
+      ev.preventDefault();
+      if (ev.shiftKey) {
+        // Shift+Wheel scrolls deep read pileup vertically
+        const tm = findTrackAtY(my);
+        if (tm && tm.maxScroll > 0) {
+          igvState.trackScroll[tm.ti] = Math.max(0, Math.min(tm.maxScroll, (igvState.trackScroll[tm.ti] || 0) + ev.deltaY * 0.6));
+          drawAll(0, mx, my, null);
+        }
+        return;
+      }
+      if (igvState.mode !== "tracks" || !igvState.viewWindow) return;
+      const w = igvState.viewWindow;
+      const curSpan = Math.max(100, w.we - w.ws);
+      const frac = Math.max(0, Math.min(1, (mx - leftPad) / plotW));
+      const anchor = w.ws + frac * curSpan;
+      const factor = ev.deltaY > 0 ? 1.25 : 0.8;
+      const newSpan = Math.max(100, Math.min(2000000, Math.round(curSpan * factor)));
+      w.ws = Math.max(0, Math.round(anchor - frac * newSpan));
+      w.we = w.ws + newSpan;
+      updateIgvChrome();
+      clearTimeout(igvState.wheelTimer);
+      igvState.wheelTimer = setTimeout(() => loadActiveIgvLocus(true), 120);
+    };
+
+    cv.onpointerleave = () => {
+      tooltipEl.style.display = "none";
+      if (!dragMode && igvState.crosshairOn) drawAll(0, null, null, null);
+    };
   }
 
   function exportBedForItems(items, filename) {
@@ -1419,7 +1929,71 @@ IGV_DRAWER_JS = r"""
       if (!igvState.activeLocus) return;
       const l = igvState.activeLocus;
       igvState.viewWindow = { chr: l.chr, ws: l.ws, we: l.we, ts: l.start, te: l.end, strand: l.strand };
+      igvState.trackScroll = {};
+      igvState.lockedYmax = null;
+      document.getElementById("igv-btn-locky")?.classList.remove("active");
       loadActiveIgvLocus(true);
+    });
+    const xhairBtn = document.getElementById("igv-btn-xhair");
+    if (xhairBtn) xhairBtn.addEventListener("click", () => {
+      igvState.crosshairOn = !igvState.crosshairOn;
+      xhairBtn.classList.toggle("active", igvState.crosshairOn);
+      loadActiveIgvLocus(false);
+    });
+    const lockYBtn = document.getElementById("igv-btn-locky");
+    if (lockYBtn) lockYBtn.addEventListener("click", () => {
+      if (igvState.lockedYmax) {
+        igvState.lockedYmax = null;
+        lockYBtn.classList.remove("active");
+        showToast("Unlocked coverage Y-axis");
+      } else if (igvState.trackData && igvState.trackData.tracks && igvState.trackData.tracks.length) {
+        igvState.lockedYmax = Math.max(...igvState.trackData.tracks.map(t => t.ymax || 10));
+        lockYBtn.classList.add("active");
+        showToast(`Locked coverage Y-axis at 0–${igvState.lockedYmax}`);
+      }
+      loadActiveIgvLocus(false);
+    });
+    const markPop = document.getElementById("igv-mark-pop");
+    const markNoteInput = document.getElementById("igv-mark-note");
+    const markCoordEl = document.getElementById("igv-mark-coord");
+    const openMarkPop = () => {
+      if (!igvState.viewWindow || !markPop) return;
+      const w = igvState.viewWindow;
+      markCoordEl.textContent = `${w.chr}:${w.ws.toLocaleString()}–${w.we.toLocaleString()} (${((w.we - w.ws) / 1000).toFixed(1)} kb)`;
+      markNoteInput.value = "";
+      markPop.classList.add("open");
+      setTimeout(() => markNoteInput.focus(), 20);
+    };
+    const saveCurrentMark = () => {
+      const w = igvState.viewWindow;
+      const l = igvState.activeLocus;
+      if (!w) return;
+      igvState.marks.push({
+        id: Date.now(),
+        label: (l && l.label) || `${w.chr}:${w.ws}-${w.we}`,
+        chr: w.chr, ws: w.ws, we: w.we, ts: w.ts, te: w.te, strand: w.strand || "",
+        verdict: igvState.markVerdict || "Real",
+        note: (markNoteInput.value || "").trim(),
+        displayMode: igvState.displayMode,
+        colorMode: igvState.colorMode,
+      });
+      persistMarks();
+      renderMarksBar();
+      markPop.classList.remove("open");
+      showToast(`Marked view (${igvState.markVerdict})`);
+    };
+    document.getElementById("igv-btn-mark")?.addEventListener("click", openMarkPop);
+    document.getElementById("igv-mark-cancel")?.addEventListener("click", () => markPop.classList.remove("open"));
+    document.getElementById("igv-mark-save")?.addEventListener("click", saveCurrentMark);
+    markNoteInput?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); saveCurrentMark(); }
+      else if (ev.key === "Escape") { markPop.classList.remove("open"); }
+    });
+    document.querySelectorAll("#igv-verdict-row .igv-verdict-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        igvState.markVerdict = btn.dataset.verdict;
+        document.querySelectorAll("#igv-verdict-row .igv-verdict-btn").forEach(b => b.classList.toggle("active", b === btn));
+      });
     });
     document.getElementById("igv-display-mode").addEventListener("change", (ev) => {
       igvState.displayMode = ev.target.value;
