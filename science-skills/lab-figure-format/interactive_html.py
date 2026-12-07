@@ -3405,16 +3405,26 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
         if (!extraKeys.includes(k) && extraKeys.length < 4) extraKeys.push(k);
       }
     }
-    const head = `<tr><th>Label</th><th>X</th><th>Y</th>${extraKeys.map(k => `<th>${escapeHtml(k)}</th>`).join("")}</tr>`;
+    const head = `<tr><th>Label</th><th>X</th><th>Y</th>${extraKeys.map(k => `<th>${escapeHtml(k)}</th>`).join("")}<th></th></tr>`;
     const body = state.pins.map((pin, idx) => `
       <tr data-pin="${idx}">
         <td>${escapeHtml(pin.label)}</td>
         <td>${escapeHtml(fmtNum(pin.x))}</td>
         <td>${escapeHtml(fmtNum(pin.y))}</td>
         ${extraKeys.map(k => `<td>${escapeHtml(fmtNum(pin.fields?.[k] ?? ""))}</td>`).join("")}
+        <td><button type="button" class="btn" data-unpin="${idx}" title="Remove this pinned point" style="padding:0 5px;font-size:11px;line-height:1.4">×</button></td>
       </tr>
     `).join("");
     tbl.innerHTML = `<thead>${head}</thead><tbody>${body}</tbody>`;
+    tbl.querySelectorAll("[data-unpin]").forEach(btn => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        state.pins.splice(Number(btn.dataset.unpin), 1);
+        renderPins();
+        renderInspector();
+        requestRender();
+      });
+    });
     tbl.querySelectorAll("tbody tr").forEach(tr => {
       tr.addEventListener("click", () => {
         const pin = state.pins[Number(tr.dataset.pin)];
@@ -3496,11 +3506,15 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     legendBar.querySelectorAll(".legend-chip").forEach(c => c.classList.remove("hidden"));
     state.searchQuery = "";
     state.searchMatches = [];
+    state.selected = null;
+    state.pins = [];
     state.linkedTokens = [];
     state.linkedMatches = [];
     state.linkedSource = "";
     state.brushedPoints = [];
     state.brushBoxData = null;
+    renderPins();
+    renderInspector();
     renderLinkedCard();
     renderBrushCard();
     buildLineage();
@@ -3845,8 +3859,16 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
       const pos = canvasPos(e);
       const hit = hitTest(pos.x, pos.y);
       if (hit) {
+        const prevSel = state.selected;
         state.selected = hit;
-        if (e.shiftKey) togglePin(hit);
+        if (e.shiftKey) {
+          // If dot 1 was already selected and user Shift+Clicks dot 2, auto-pin dot 1 too!
+          if (prevSel && (prevSel.panelIdx !== hit.panelIdx || prevSel.layerIdx !== hit.layerIdx || prevSel.pointIdx !== hit.pointIdx)) {
+            const prevPinned = state.pins.some(x => x.panelIdx === prevSel.panelIdx && x.layerIdx === prevSel.layerIdx && x.pointIdx === prevSel.pointIdx);
+            if (!prevPinned && state.pins.length < 100) state.pins.push(prevSel);
+          }
+          togglePin(hit);
+        }
         applyLinkedTokens(extractTokensFromDatum(hit), "", true);
         if (!isEmbedded && window.innerWidth >= 980 && inspectorEl.classList.contains("collapsed")) {
           inspectorEl.classList.remove("collapsed");
@@ -3940,10 +3962,12 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     else if (e.key === "f" || e.key === "F") setMode(state.mode === "brush" ? "pan" : "brush");
     else if (e.key === "Escape") {
       if (state.maximizedPanelIdx !== null) { state.maximizedPanelIdx = null; computePanelRects(); requestRender(); }
-      else if (state.selected || state.linkedMatches.length || state.brushedPoints.length) {
+      else if (state.selected || state.pins.length || state.linkedMatches.length || state.brushedPoints.length) {
         state.selected = null;
+        state.pins = [];
         state.brushedPoints = [];
         state.brushBoxData = null;
+        renderPins();
         renderBrushCard();
         applyLinkedTokens([], "", true);
         renderInspector();

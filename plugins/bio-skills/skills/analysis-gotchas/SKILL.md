@@ -8,7 +8,8 @@ description: |
   loops) on SLURM, regularized cross-validation at small n (n < 50),
   data.table::fread on BED files, Clair3 / ClairS variant calling, Severus
   SV or viral-integration calling, deeptools (computeMatrix, plotHeatmap,
-  bamCoverage), liftOver / chainSwap coordinate conversion, or reporting any
+  bamCoverage), liftOver / chainSwap coordinate conversion, interactive HTML
+  figures / visual artifacts / browser QA, or reporting any
   aggregated summary statistic in a doc, caption, or manuscript. Also consult
   before trusting the output of any long parallel R job that "completed
   successfully", and before declaring any analysis, fix or benchmark done.
@@ -39,6 +40,7 @@ Read the reference file that matches the tool in play before trusting results.
 | deeptools `computeMatrix` / `plotHeatmap` | `references/deeptools.md` | A `#` line in a BED is a group separator, not a comment; `--kmeans` has no seed; `--skipZeros` drops rows so "all N regions" joins break; `--region` is `chr:start:end`. |
 | liftOver, `chainSwap` | `references/liftover_chains.md` | A swapped chain is not re-netted, so repeat families under-lift silently; a 0-byte chain lifts nothing and exits 0. |
 | Declaring an analysis, fix or benchmark done | `references/verification_discipline.md` | A slice, pilot or simulation reported as the finish; numbers cited without a committed script; no independent re-derivation. |
+| Interactive HTML figures, atlases, dashboards, or browser visual QA | `references/interactive_html_qa.md` | Unit tests pass while heatmap row clicks are inverted, side drawers cover narrow/Split-Screen plots, wide panels squish, cursors mislead in margins, DAG blast radius bleeds across visual links, or `Esc`/`Reset View` leave pinned dots stuck. |
 
 ## Adding to this collection
 

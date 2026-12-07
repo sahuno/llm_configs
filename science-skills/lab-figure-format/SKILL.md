@@ -216,6 +216,13 @@ verify_interactive_html("figures/html/volcano_all_contrasts.html")
 # {"ok": True, "size_kb": 184.2, "panels": 1, "total_points": 50000, "external_refs": [], ...}
 ```
 
+- **Live browser QA before sharing with collaborators:** Unit tests alone miss
+  rendering and pointer bugs (inverted heatmap rows, narrow/Split-Screen drawer
+  overlap, panel aspect squish, wrong margin cursors, or stuck pinned dots).
+  Before sending custom interactive HTML figures or atlases externally, run the
+  6-point multi-viewport browser QA checklist in `bio-skills` →
+  `analysis-gotchas/references/interactive_html_qa.md`.
+
 ## R / ggplot2 companion
 
 R scripts can mint the exact same 4-format output (using the same Canvas HTML
