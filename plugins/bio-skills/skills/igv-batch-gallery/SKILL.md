@@ -72,3 +72,6 @@ Clicking any dot opens the pre-rendered IGV 2.19.8 PNG in 0 ms (with 2-Rep ↔ 6
 - For small cohorts (≤50 loci), base64-inlined single-file HTML is convenient.
 - For large galleries (>100 loci), keep 300 DPI PNGs on disk (`png/<group>/...png`) with `<img loading="lazy">` and emit metadata as `data/gallery_data.js` (`window.GALLERY_DATA = ...`) rather than `fetch('*.json')` so the gallery opens directly via `file://` without CORS errors.
 - Always run a 5-locus 1-task smoke test first, visually inspect one PNG (`read_file`), and assert `100%` PNG completeness (`>1 KB`) before building the final gallery.
+
+## 4. Copy-Paste Prompt Playbook
+Ready-to-use prompts chaining `igv-batch-gallery`, `igv-screenshots`, `igv-reports`, and `lab-figure-format` click-a-dot live IGV live in `science-skills/lab-figure-format/prompt_playbook.md`.

@@ -283,6 +283,14 @@ Capabilities built into every genomic interactive HTML:
 - **Hover any read** inside the Canvas IGV track to inspect read name, coordinates, strand, MAPQ, exon blocks, and 5mC/5hmC calls.
 - **Always-on offline actions**: **Desktop IGV** (`localhost:60151/goto`), **UCSC**, **igv.js Report**, **Copy Locus / igver**, and **Export BED** (selected, pinned, or brushed dots).
 
+## Prompt Playbook (Copy-Paste Prompts)
+
+Ready-to-use copy-paste prompts covering 10 practical workflows (genome-wide
+volcano + live `iris` BAMs, ONT 5mC methylation, SV/viral integrations,
+cross-panel brushing, offline collaborator packages, multi-project `iris`
+sessions, R `ggplot2`, staleness auditing, 6-point Chrome QA, and full
+triage-to-publication chains) live in [`prompt_playbook.md`](prompt_playbook.md).
+
 ## Dense scatter plots
 
 Call `rasterize_dense(ax)` before saving any plot with thousands of points
