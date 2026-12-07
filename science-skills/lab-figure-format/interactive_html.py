@@ -49,7 +49,7 @@ DEFAULT_LOD_THRESHOLD = 25_000
 # Public metadata attachment helper
 # ---------------------------------------------------------------------------
 
-def attach_point_data(artist, data, id_col=None, label_col=None):
+def attach_point_data(artist, data, id_col=None, label_col=None, link_key=None):
     """Attach per-point metadata to a Matplotlib artist for interactive HTML.
 
     Parameters
@@ -63,16 +63,27 @@ def attach_point_data(artist, data, id_col=None, label_col=None):
     label_col : str, optional
         Column used as the primary hover/search label (defaults to ``id_col``
         or the first string column).
+    link_key : str or list[str], optional
+        Column name(s) used to cross-highlight matching entities across panels
+        and across linked figures (e.g. ``"gene"``, ``"subfamily"``,
+        ``["locus_id", "subfamily", "class"]``).
 
     Returns
     -------
     artist
         The same artist (for chaining).
     """
+    if isinstance(link_key, str):
+        link_keys = [link_key]
+    elif isinstance(link_key, (list, tuple)):
+        link_keys = [str(k) for k in link_key if k]
+    else:
+        link_keys = []
     payload = {
         "data": data,
         "id_col": id_col,
         "label_col": label_col or id_col,
+        "link_keys": link_keys,
     }
     # BarContainer is a tuple subclass; attach to container or first patch
     try:
@@ -196,16 +207,18 @@ def _pack_uint(arr: np.ndarray, compress: bool) -> dict[str, Any]:
     return p
 
 
-def _normalize_metadata(meta_obj, expected_len: int) -> tuple[dict[str, list[Any]], str | None]:
-    """Coerce DataFrame / dict-of-sequences into {col: list} of length expected_len."""
+def _normalize_metadata(meta_obj, expected_len: int) -> tuple[dict[str, list[Any]], str | None, list[str]]:
+    """Coerce DataFrame / dict-of-sequences into ({col: list}, label_col, link_keys)."""
     if meta_obj is None or expected_len <= 0:
-        return {}, None
+        return {}, None, []
     label_col = None
+    link_keys: list[str] = []
     raw = meta_obj
     if isinstance(meta_obj, dict) and "data" in meta_obj and (
-        "id_col" in meta_obj or "label_col" in meta_obj
+        "id_col" in meta_obj or "label_col" in meta_obj or "link_keys" in meta_obj
     ):
         label_col = meta_obj.get("label_col") or meta_obj.get("id_col")
+        link_keys = list(meta_obj.get("link_keys") or [])
         raw = meta_obj["data"]
 
     cols: dict[str, list[Any]] = {}
@@ -228,7 +241,8 @@ def _normalize_metadata(meta_obj, expected_len: int) -> tuple[dict[str, list[Any
 
     if label_col is not None and str(label_col) not in cols:
         label_col = None
-    return cols, (str(label_col) if label_col else None)
+    link_keys = [k for k in link_keys if k in cols]
+    return cols, (str(label_col) if label_col else None), link_keys
 
 
 def _pack_columnar_meta(
@@ -442,6 +456,77 @@ def _match_text_annotations_to_scatter(
 # Matplotlib Figure -> Portable Scene JSON
 # ---------------------------------------------------------------------------
 
+def _normalize_linked_figures(linked_figures) -> list[dict[str, str]]:
+    """Normalize linked_figures into [{stem, title, path, relation}]."""
+    out: list[dict[str, str]] = []
+    if not linked_figures:
+        return out
+    for item in linked_figures:
+        if isinstance(item, str):
+            stem = os.path.splitext(os.path.basename(item))[0]
+            out.append({
+                "stem": stem,
+                "title": stem.replace("_", " "),
+                "path": item,
+                "relation": "linked",
+            })
+        elif isinstance(item, dict):
+            path = str(item.get("path") or item.get("href") or "")
+            stem = str(item.get("stem") or os.path.splitext(os.path.basename(path))[0] or "figure")
+            out.append({
+                "stem": stem,
+                "title": str(item.get("title") or stem.replace("_", " ")),
+                "path": path or f"{stem}.html",
+                "relation": str(item.get("relation") or "linked"),
+            })
+    return out
+
+
+def _detect_git_short_sha(script_path: str | None) -> str:
+    """Return short git SHA (with -dirty marker if modified) when available."""
+    import subprocess
+    cwd = os.path.dirname(os.path.abspath(script_path)) if script_path and os.path.exists(script_path) else os.getcwd()
+    try:
+        r = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=cwd, capture_output=True, text=True, timeout=3)
+        if r.returncode != 0:
+            return ""
+        sha = r.stdout.strip()
+        d = subprocess.run(["git", "status", "--porcelain"], cwd=cwd, capture_output=True, text=True, timeout=3)
+        return f"{sha}-dirty" if d.stdout.strip() else sha
+    except Exception:
+        return ""
+
+
+def _collect_entity_preview(panels: list[dict[str, Any]], cap: int = 500) -> list[str]:
+    """Collect up to `cap` searchable entity tokens across panels for fast Atlas indexing."""
+    seen: dict[str, None] = {}
+    def _add(tok: str):
+        t = str(tok or "").strip()
+        if t and len(t) <= 80 and t not in seen and len(seen) < cap:
+            seen[t] = None
+
+    for p in panels:
+        for tick_group in (p.get("xticks"), p.get("yticks")):
+            if tick_group:
+                for lbl in tick_group.get("labels", []):
+                    _add(lbl)
+        for txt in p.get("texts", []):
+            _add(txt.get("text", ""))
+        for l in p.get("layers", []):
+            if l.get("type") == "bar":
+                for b in l.get("bars", []):
+                    for v in (b.get("meta") or {}).values():
+                        if isinstance(v, str):
+                            _add(v)
+            meta = l.get("meta") or {}
+            if isinstance(meta, dict):
+                for spec in meta.values():
+                    if isinstance(spec, dict) and spec.get("kind") == "cat":
+                        for d in spec.get("dict", []):
+                            _add(d)
+    return list(seen.keys())
+
+
 def extract_figure_scene(
     fig,
     *,
@@ -451,6 +536,11 @@ def extract_figure_scene(
     subtitle: str | None = None,
     notes: str | None = None,
     metadata: dict[str, Any] | None = None,
+    link_key: str | list[str] | None = None,
+    upstream: list[str] | None = None,
+    script: str | None = None,
+    linked_figures: list[Any] | None = None,
+    downstream: list[str] | None = None,
     compress: str | bool = "auto",
     compress_threshold: int = DEFAULT_COMPRESS_THRESHOLD,
 ) -> dict[str, Any]:
@@ -708,7 +798,7 @@ def extract_figure_scene(
                     if meta_raw is not None:
                         break
                 # Check if container attached metadata on first rect
-                cols_m, pref_lbl = _normalize_metadata(meta_raw, len(rects))
+                cols_m, pref_lbl, lkeys = _normalize_metadata(meta_raw, len(rects))
                 lbl_col = _guess_label_col(cols_m, pref_lbl)
                 items = []
                 for idx_r, r in enumerate(rects):
@@ -733,6 +823,7 @@ def extract_figure_scene(
                         "has_label": g_lbl != "__bars__",
                         "color": items[0]["fill"],
                         "label_col": lbl_col,
+                        "link_keys": lkeys,
                         "bars": items,
                     })
                     series_idx += 1
@@ -792,7 +883,7 @@ def extract_figure_scene(
                 continue
             use_comp = (compress is True) or (compress == "auto" and xv.size >= compress_threshold)
             meta_raw = _resolve_artist_meta(line, ax, data)
-            cols_m, pref_lbl = _normalize_metadata(meta_raw, int(xdata.size))
+            cols_m, pref_lbl, lkeys = _normalize_metadata(meta_raw, int(xdata.size))
             lbl_col = _guess_label_col(cols_m, pref_lbl)
             marker = str(line.get_marker() or "None")
             if marker in ("None", "none", "", " "):
@@ -812,6 +903,7 @@ def extract_figure_scene(
                 "x": _pack_float32(xv, compress=use_comp),
                 "y": _pack_float32(yv, compress=use_comp),
                 "label_col": lbl_col,
+                "link_keys": lkeys,
                 "meta": _pack_columnar_meta(cols_m, valid, compress=use_comp),
             })
             series_idx += 1
@@ -896,7 +988,7 @@ def extract_figure_scene(
 
             use_comp = (compress is True) or (compress == "auto" and n_pts >= compress_threshold)
             meta_raw = _resolve_artist_meta(coll, ax, data)
-            cols_m, pref_lbl = _normalize_metadata(meta_raw, n_raw)
+            cols_m, pref_lbl, lkeys = _normalize_metadata(meta_raw, n_raw)
 
             # Auto-attach nearest ax.text labels if no explicit label column exists
             if not cols_m:
@@ -934,6 +1026,7 @@ def extract_figure_scene(
                 "color": color_spec,
                 "radius": r_spec,
                 "label_col": lbl_col,
+                "link_keys": lkeys,
                 "meta": _pack_columnar_meta(cols_m, valid_for_meta, compress=use_comp),
             })
             series_idx += 1
@@ -968,6 +1061,18 @@ def extract_figure_scene(
 
     colorbars = [cb for cb in (_extract_colorbar_spec(ax) for ax in cbar_axes) if cb is not None]
 
+    global_link_keys = (
+        [link_key] if isinstance(link_key, str)
+        else ([str(k) for k in link_key if k] if isinstance(link_key, (list, tuple)) else [])
+    )
+    lineage: dict[str, Any] = {
+        "upstream": [str(u) for u in (upstream or []) if u],
+        "script": str(script) if script else "",
+        "git_commit": _detect_git_short_sha(script) if script else "",
+        "linked_figures": _normalize_linked_figures(linked_figures),
+        "downstream": [str(d) for d in (downstream or []) if d],
+    }
+
     scene: dict[str, Any] = {
         "schema": "lab-figure-interactive/v1",
         "stem": stem,
@@ -979,6 +1084,9 @@ def extract_figure_scene(
         "total_points": int(total_points),
         "dropped_nonfinite": int(total_dropped_nonfinite),
         "lod_threshold": DEFAULT_LOD_THRESHOLD,
+        "link_keys": global_link_keys,
+        "lineage": lineage,
+        "entities": _collect_entity_preview(panels),
         "metadata": metadata or {},
         "panels": panels,
         "colorbars": colorbars,
@@ -1477,6 +1585,7 @@ html, body {
     <div class="btn-group" role="group" aria-label="Interaction mode">
       <button class="btn active" id="btn-mode-pan" title="Drag to pan, scroll to zoom">Pan</button>
       <button class="btn" id="btn-mode-box" title="Drag rectangle to zoom in (B)">Box Zoom</button>
+      <button class="btn" id="btn-mode-brush" title="Drag rectangle to select & cross-highlight across panels (F)">Brush</button>
     </div>
 
     <div class="btn-group" role="group" aria-label="Zoom controls">
@@ -1521,6 +1630,26 @@ html, body {
           </div>
         </div>
 
+        <div class="card" id="linked-card" style="display:none">
+          <div class="card-title">
+            <span id="linked-title">Linked Across Panels</span>
+            <button class="btn" id="btn-clear-link" style="padding:2px 6px;font-size:11px">Clear</button>
+          </div>
+          <div id="linked-body" style="font-size:12px;color:var(--text-muted)"></div>
+          <div class="action-row" id="linked-actions"></div>
+        </div>
+
+        <div class="card" id="brush-card" style="display:none">
+          <div class="card-title">
+            <span>Brushed Selection (<span id="brush-count">0</span>)</span>
+            <button class="btn" id="btn-clear-brush" style="padding:2px 6px;font-size:11px">Clear</button>
+          </div>
+          <div id="brush-body" style="font-size:12px;color:var(--text-muted)"></div>
+          <div class="action-row">
+            <button class="btn" id="btn-csv-brush" style="font-size:11px">Download Brushed CSV</button>
+          </div>
+        </div>
+
         <div class="card" id="pins-card" style="display:none">
           <div class="card-title">
             <span>Pinned Points (<span id="pin-count">0</span>)</span>
@@ -1535,6 +1664,11 @@ html, body {
           </div>
         </div>
 
+        <div class="card" id="lineage-card" style="display:none">
+          <div class="card-title"><span>Dependencies &amp; Linked Figures</span></div>
+          <div id="lineage-body" style="display:flex;flex-direction:column;gap:7px;font-size:12px"></div>
+        </div>
+
         <div class="card">
           <div class="card-title"><span>Figure Provenance</span></div>
           <table class="kv-table" id="prov-table"></table>
@@ -1544,11 +1678,11 @@ html, body {
           <summary style="cursor:pointer;font-weight:700;font-size:11.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.03em">Controls &amp; Shortcuts</summary>
           <div style="margin-top:8px;font-size:11.5px;color:var(--text-muted);display:flex;flex-direction:column;gap:4px">
             <div><span class="kbd">Wheel</span> Zoom at cursor (<span class="kbd">Shift</span> X-only, <span class="kbd">Alt</span> Y-only)</div>
-            <div><span class="kbd">Drag</span> Pan view (or Box Zoom when active)</div>
-            <div><span class="kbd">Click</span> Inspect nearest dot / cell / bar</div>
+            <div><span class="kbd">Drag</span> Pan, Box Zoom (<span class="kbd">B</span>), or Cross-Panel Brush (<span class="kbd">F</span>)</div>
+            <div><span class="kbd">Click</span> Inspect &amp; cross-highlight linked panels/figures</div>
             <div><span class="kbd">Shift+Click</span> Pin point to comparison table</div>
             <div><span class="kbd">Double-Click</span> Reset clicked panel zoom</div>
-            <div><span class="kbd">B</span> Toggle Box Zoom · <span class="kbd">R</span> Reset all · <span class="kbd">/</span> Search</div>
+            <div><span class="kbd">R</span> Reset all · <span class="kbd">/</span> Search · <span class="kbd">Esc</span> Clear</div>
           </div>
         </details>
       </div>
@@ -1776,7 +1910,7 @@ html, body {
     colorbars: SCENE.colorbars || [],
     activePanelIdx: 0,
     maximizedPanelIdx: null,
-    mode: "pan", // "pan" | "box"
+    mode: "pan", // "pan" | "box" | "brush"
     theme: "light",
     hiddenSeries: new Set(),
     searchQuery: "",
@@ -1784,6 +1918,12 @@ html, body {
     selected: null,    // {panelIdx, kind, layerIdx, pointIdx, row, col, val, x, y, color, label, fields}
     hovered: null,
     pins: [],
+    linkIndex: new Map(), // normalized token -> [{panelIdx, kind, layerIdx, idx, axis}]
+    linkedTokens: [],
+    linkedSource: "",
+    linkedMatches: [], // [{panelIdx, kind, layerIdx, idx, axis}]
+    brushedPoints: [], // [{panelIdx, layerIdx, pointIdx}]
+    brushBoxData: null, // {panelIdx, x0, x1, y0, y1}
     interacting: false,
     settleTimer: null,
     drag: null,
@@ -1898,13 +2038,316 @@ html, body {
       state.panels.push(panel);
     }
 
+    buildLinkIndex();
     buildLegend();
     buildProvenance();
+    buildLineage();
     resizeCanvas();
     statPointsEl.textContent = `${SCENE.total_points.toLocaleString()} pts`;
     statRenderEl.textContent = SCENE.total_points > SCENE.lod_threshold ? "LOD 60fps Canvas" : "Full Canvas";
+    applyUrlHash();
     requestRender();
   }
+
+  // ---- Cross-Panel & Cross-Figure Entity Link Index -----------------------
+  function normTokens(raw) {
+    const s = String(raw ?? "").trim().toLowerCase();
+    if (!s || s.length < 2) return [];
+    const out = [s];
+    // Also extract clean prefix before space/parenthesis/underscore-loc suffix (e.g. "B2_Mm1a (chr7:...)" -> "b2_mm1a")
+    const lead = s.split(/[\s(]/)[0];
+    if (lead && lead.length >= 2 && lead !== s) out.push(lead);
+    const noLoc = lead.replace(/_loc\d+$/, "");
+    if (noLoc && noLoc.length >= 2 && !out.includes(noLoc)) out.push(noLoc);
+    return out;
+  }
+
+  function addLinkEntry(tok, entry) {
+    let arr = state.linkIndex.get(tok);
+    if (!arr) { arr = []; state.linkIndex.set(tok, arr); }
+    arr.push(entry);
+  }
+
+  function buildLinkIndex() {
+    state.linkIndex.clear();
+    const globalKeys = new Set((SCENE.link_keys || []).map(k => k.toLowerCase()));
+    state.panels.forEach((p, pIdx) => {
+      // Index heatmap row & column tick labels
+      p.layers.forEach((l, li) => {
+        if (l.type === "heatmap") {
+          if (p.yticks) {
+            p.yticks.labels.forEach((lbl, rIdx) => {
+              for (const tok of normTokens(lbl)) addLinkEntry(tok, { panelIdx: pIdx, kind: "heatmap_row", layerIdx: li, idx: rIdx });
+            });
+          }
+          if (p.xticks) {
+            p.xticks.labels.forEach((lbl, cIdx) => {
+              for (const tok of normTokens(lbl)) addLinkEntry(tok, { panelIdx: pIdx, kind: "heatmap_col", layerIdx: li, idx: cIdx });
+            });
+          }
+        } else if (l.type === "bar") {
+          l.bars.forEach((b, bi) => {
+            const vals = [];
+            if (p.xticks && p.xticks.labels[bi]) vals.push(p.xticks.labels[bi]);
+            if (p.yticks && p.yticks.labels[bi]) vals.push(p.yticks.labels[bi]);
+            for (const v of Object.values(b.meta || {})) {
+              if (typeof v === "string") vals.push(v);
+            }
+            const seenT = new Set();
+            for (const v of vals) {
+              for (const tok of normTokens(v)) {
+                if (!seenT.has(tok)) {
+                  seenT.add(tok);
+                  addLinkEntry(tok, { panelIdx: pIdx, kind: "bar", layerIdx: li, idx: bi });
+                }
+              }
+            }
+          });
+        } else if ((l.type === "scatter" || l.type === "line") && l.meta) {
+          const explicitKeys = new Set([...globalKeys, ...(l.link_keys || []).map(k => k.toLowerCase())]);
+          for (const [col, spec] of Object.entries(l.meta)) {
+            const isExplicit = explicitKeys.has(col.toLowerCase());
+            const isLabel = l.label_col && col === l.label_col;
+            if (spec.kind === "cat") {
+              // Index every categorical dictionary value (O(N), compact)
+              const d = spec.dict;
+              const idxArr = spec.idx;
+              for (let i = 0; i < l.n; i++) {
+                const raw = d[idxArr[i]];
+                for (const tok of normTokens(raw)) {
+                  addLinkEntry(tok, { panelIdx: pIdx, kind: l.type, layerIdx: li, idx: i });
+                }
+              }
+            } else if (spec.kind === "str" && (isExplicit || isLabel || l.n <= 25000)) {
+              const sArr = spec.data;
+              for (let i = 0; i < l.n; i++) {
+                const raw = sArr[i];
+                if (!raw) continue;
+                for (const tok of normTokens(raw)) {
+                  addLinkEntry(tok, { panelIdx: pIdx, kind: l.type, layerIdx: li, idx: i });
+                }
+              }
+            }
+          }
+        }
+      });
+    });
+  }
+
+  function extractTokensFromDatum(hit) {
+    if (!hit) return [];
+    const p = state.panels[hit.panelIdx];
+    const l = p?.layers[hit.layerIdx];
+    const explicitKeys = new Set([...(SCENE.link_keys || []), ...(l?.link_keys || [])]);
+    const toks = new Set();
+    const skipStatus = new Set(["up", "down", "ns", "yes", "no", "na", "true", "false"]);
+
+    const addVal = (v, allowGeneric = false) => {
+      if (v === null || v === undefined || typeof v === "number") return;
+      for (const t of normTokens(v)) {
+        if (!allowGeneric && skipStatus.has(t)) continue;
+        toks.add(t);
+      }
+    };
+
+    if (explicitKeys.size > 0 && hit.fields) {
+      for (const k of explicitKeys) {
+        if (hit.fields[k] !== undefined) addVal(hit.fields[k], true);
+      }
+    }
+    if (hit.kind === "heatmap") {
+      addVal(hit.fields?.row);
+      addVal(hit.fields?.column);
+    } else {
+      addVal(hit.label);
+      for (const [k, v] of Object.entries(hit.fields || {})) {
+        if (typeof v === "string") addVal(v);
+      }
+    }
+    return Array.from(toks);
+  }
+
+  function applyLinkedTokens(tokens, sourceLabel = "", broadcast = true) {
+    const clean = [];
+    for (const raw of (tokens || [])) {
+      for (const t of normTokens(raw)) if (!clean.includes(t)) clean.push(t);
+    }
+    state.linkedTokens = clean;
+    state.linkedSource = sourceLabel;
+    const seen = new Set();
+    const matches = [];
+    for (const tok of clean) {
+      const hits = state.linkIndex.get(tok);
+      if (!hits) continue;
+      for (const h of hits) {
+        const key = `${h.panelIdx}:${h.kind}:${h.layerIdx}:${h.idx}`;
+        if (!seen.has(key)) { seen.add(key); matches.push(h); }
+      }
+    }
+    state.linkedMatches = matches;
+    renderLinkedCard();
+    buildLineage(); // refresh dynamic deep-links with current selected token
+    if (broadcast && window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage({
+          type: "lab-figure-select",
+          stem: SCENE.stem,
+          label: state.selected?.label || clean[0] || "",
+          tokens: clean.slice(0, 12),
+        }, "*");
+      } catch (_) {}
+    }
+  }
+
+  function renderLinkedCard() {
+    const card = document.getElementById("linked-card");
+    const body = document.getElementById("linked-body");
+    const titleEl = document.getElementById("linked-title");
+    const actionsEl = document.getElementById("linked-actions");
+    if (state.linkedMatches.length === 0) {
+      card.style.display = "none";
+      return;
+    }
+    const perPanel = new Map();
+    for (const m of state.linkedMatches) {
+      perPanel.set(m.panelIdx, (perPanel.get(m.panelIdx) || 0) + 1);
+    }
+    // Only show card if it links across >1 panel, or synced from an external figure, or >1 match
+    if (perPanel.size <= 1 && !state.linkedSource && state.linkedMatches.length <= 1) {
+      card.style.display = "none";
+      return;
+    }
+    card.style.display = "block";
+    titleEl.textContent = state.linkedSource ? `Synced from ${state.linkedSource}` : "Linked Across Panels";
+    const lines = [];
+    for (const [pIdx, cnt] of perPanel.entries()) {
+      const p = state.panels[pIdx];
+      lines.push(`<div><b>Panel ${escapeHtml(p.letter)}</b> (${escapeHtml(p.title || "Panel")}): <span style="font-family:var(--mono)">${cnt.toLocaleString()}</span> match${cnt === 1 ? "" : "es"}</div>`);
+    }
+    const tokPreview = state.linkedTokens.slice(0, 4).map(t => `<span class="pill">${escapeHtml(t)}</span>`).join(" ");
+    body.innerHTML = `<div style="margin-bottom:6px;display:flex;flex-wrap:wrap;gap:4px">${tokPreview}</div>${lines.join("")}`;
+    actionsEl.innerHTML = `<button class="btn" id="btn-focus-linked" style="font-size:11px">Focus Linked</button>`;
+    document.getElementById("btn-focus-linked").addEventListener("click", focusLinkedMatches);
+  }
+
+  function focusLinkedMatches() {
+    const byPanel = new Map();
+    for (const m of state.linkedMatches) {
+      if (m.kind === "scatter" || m.kind === "line") {
+        if (!byPanel.has(m.panelIdx)) byPanel.set(m.panelIdx, []);
+        byPanel.get(m.panelIdx).push(m);
+      }
+    }
+    for (const [pIdx, arr] of byPanel.entries()) {
+      const p = state.panels[pIdx];
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const m of arr) {
+        const l = p.layers[m.layerIdx];
+        minX = Math.min(minX, l.sx[m.idx]); maxX = Math.max(maxX, l.sx[m.idx]);
+        minY = Math.min(minY, l.sy[m.idx]); maxY = Math.max(maxY, l.sy[m.idx]);
+      }
+      const origDx = Math.abs(toScale(p.origXlim[1], p.xscale) - toScale(p.origXlim[0], p.xscale)) || 1;
+      const origDy = Math.abs(toScale(p.origYlim[1], p.yscale) - toScale(p.origYlim[0], p.yscale)) || 1;
+      const padX = Math.max((maxX - minX) * 0.2, origDx * 0.06);
+      const padY = Math.max((maxY - minY) * 0.2, origDy * 0.06);
+      applyXlim(p, [fromScale(minX - padX, p.xscale), fromScale(maxX + padX, p.xscale)]);
+      applyYlim(p, [fromScale(minY - padY, p.yscale), fromScale(maxY + padY, p.yscale)]);
+    }
+    requestRender();
+  }
+
+  function buildLineage() {
+    const card = document.getElementById("lineage-card");
+    const body = document.getElementById("lineage-body");
+    const lin = SCENE.lineage || {};
+    const hasAny = (lin.upstream?.length || lin.script || lin.linked_figures?.length || lin.downstream?.length);
+    if (!hasAny) { card.style.display = "none"; return; }
+    card.style.display = "block";
+    const parts = [];
+    const activeTok = state.selected?.label || state.linkedTokens[0] || "";
+    const hashSuffix = activeTok ? `#select=${encodeURIComponent(activeTok)}&focus=1` : "";
+
+    const shortPath = p => {
+      const s = String(p || "");
+      const parts = s.split(/[\\/]/);
+      return parts.length > 2 ? parts.slice(-2).join("/") : s;
+    };
+    if (lin.upstream?.length) {
+      parts.push(`<div><div style="font-size:11px;font-weight:700;color:var(--text-faint);margin-bottom:3px">Upstream inputs</div>${lin.upstream.map(u => `<div style="font-family:var(--mono);font-size:11px;word-break:break-all" title="${escapeHtml(u)}">← ${escapeHtml(shortPath(u))}</div>`).join("")}</div>`);
+    }
+    if (lin.script) {
+      const sha = lin.git_commit ? ` <span class="pill">${escapeHtml(lin.git_commit)}</span>` : "";
+      parts.push(`<div><div style="font-size:11px;font-weight:700;color:var(--text-faint);margin-bottom:3px">Producer</div><div style="font-family:var(--mono);font-size:11px;word-break:break-all" title="${escapeHtml(lin.script)}">${escapeHtml(shortPath(lin.script))}${sha}</div></div>`);
+    }
+    if (lin.linked_figures?.length) {
+      const linksHtml = lin.linked_figures.map(lf => {
+        const href = `${lf.path}${hashSuffix}`;
+        return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:space-between;padding:4px 7px;border:1px solid var(--border);border-radius:5px;background:var(--surface);color:var(--accent);text-decoration:none;font-size:11.5px;margin-top:4px"><span>↗ ${escapeHtml(lf.title)}</span><span class="pill">${escapeHtml(lf.relation)}</span></a>`;
+      }).join("");
+      parts.push(`<div><div style="font-size:11px;font-weight:700;color:var(--text-faint)">Linked figures${activeTok ? ` (carries "${escapeHtml(activeTok)}")` : ""}</div>${linksHtml}</div>`);
+    }
+    if (lin.downstream?.length) {
+      parts.push(`<div><div style="font-size:11px;font-weight:700;color:var(--text-faint);margin-bottom:3px">Downstream plates</div>${lin.downstream.map(d => `<div style="font-family:var(--mono);font-size:11px;word-break:break-all">→ ${escapeHtml(d)}</div>`).join("")}</div>`);
+    }
+    body.innerHTML = parts.join("");
+  }
+
+  // ---- Deep-Link URL Hash (#search=...&select=...&focus=1&panel=B&theme=dark)
+  function applyUrlHash() {
+    const raw = (window.location.hash || "").replace(/^#/, "");
+    if (!raw) return;
+    const params = new URLSearchParams(raw);
+    const theme = params.get("theme");
+    if (theme === "dark" || theme === "light") {
+      state.theme = theme;
+      document.documentElement.setAttribute("data-theme", theme);
+    }
+    const panelParam = params.get("panel");
+    if (panelParam) {
+      const idx = state.panels.findIndex(p => p.letter.toLowerCase() === panelParam.toLowerCase());
+      if (idx >= 0) {
+        state.activePanelIdx = idx;
+        state.maximizedPanelIdx = idx;
+        computePanelRects();
+      }
+    }
+    const selParam = params.get("select");
+    const searchParam = params.get("search");
+    const wantFocus = params.get("focus") === "1" || params.get("focus") === "true";
+    if (selParam) {
+      applyLinkedTokens([selParam], "deep-link", false);
+      searchBox.value = selParam;
+      runSearch(selParam);
+      if (wantFocus) { focusLinkedMatches(); focusSearchMatches(); }
+    } else if (searchParam) {
+      searchBox.value = searchParam;
+      runSearch(searchParam);
+      if (wantFocus) focusSearchMatches();
+    }
+  }
+  window.addEventListener("hashchange", () => { applyUrlHash(); requestRender(); });
+
+  // ---- Cross-Figure Live Sync via postMessage -----------------------------
+  window.addEventListener("message", (ev) => {
+    const msg = ev.data;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type === "lab-figure-sync") {
+      if (msg.sourceStem === SCENE.stem) return;
+      if (Array.isArray(msg.tokens) && msg.tokens.length > 0) {
+        applyLinkedTokens(msg.tokens, msg.sourceStem || "linked figure", false);
+      } else {
+        state.linkedTokens = [];
+        state.linkedMatches = [];
+        state.linkedSource = "";
+        renderLinkedCard();
+      }
+      requestRender();
+    } else if (msg.type === "lab-figure-theme" && (msg.theme === "light" || msg.theme === "dark")) {
+      state.theme = msg.theme;
+      document.documentElement.setAttribute("data-theme", msg.theme);
+      requestRender();
+    }
+  });
 
   // ---- Legend & Provenance UI --------------------------------------------
   function buildLegend() {
@@ -2389,6 +2832,77 @@ html, body {
         ctx.textAlign = t.ha === "right" ? "right" : (t.ha === "center" ? "center" : "left");
         ctx.textBaseline = t.va === "top" ? "top" : (t.va === "bottom" ? "bottom" : "middle");
         ctx.fillText(t.text, px, py);
+        ctx.restore();
+      }
+
+      // Highlight linked cross-panel / cross-figure matches
+      if (state.linkedMatches.length > 0) {
+        ctx.save();
+        let drawnRings = 0;
+        const maxRings = 4000;
+        for (const m of state.linkedMatches) {
+          if (m.panelIdx !== pIdx) continue;
+          const l = p.layers[m.layerIdx];
+          if (!l || (l.label && state.hiddenSeries.has(l.label))) continue;
+          if (m.kind === "scatter" || m.kind === "line") {
+            if (drawnRings >= maxRings) continue;
+            const px = r.x + (l.sx[m.idx] - sx0) * invDx;
+            const py = r.y + r.h - (l.sy[m.idx] - sy0) * invDy;
+            if (px < r.x - 10 || px > r.x + r.w + 10 || py < r.y - 10 || py > r.y + r.h + 10) continue;
+            ctx.strokeStyle = highlightColor;
+            ctx.lineWidth = 1.9;
+            ctx.beginPath();
+            ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+            ctx.stroke();
+            drawnRings++;
+          } else if (m.kind === "bar") {
+            const b = l.bars[m.idx];
+            if (!b) continue;
+            const bx0 = r.x + (toScale(b.x, p.xscale) - sx0) * invDx;
+            const bx1 = r.x + (toScale(b.x + b.w, p.xscale) - sx0) * invDx;
+            const by0 = r.y + r.h - (toScale(b.y, p.yscale) - sy0) * invDy;
+            const by1 = r.y + r.h - (toScale(b.y + b.h, p.yscale) - sy0) * invDy;
+            ctx.strokeStyle = highlightColor;
+            ctx.lineWidth = 2.8;
+            ctx.strokeRect(Math.min(bx0, bx1), Math.min(by0, by1), Math.abs(bx1 - bx0), Math.abs(by1 - by0));
+          } else if (m.kind === "heatmap_row" || m.kind === "heatmap_col") {
+            const e = l.extent;
+            const xA = r.x + (toScale(e[0], p.xscale) - sx0) * invDx;
+            const xB = r.x + (toScale(e[1], p.xscale) - sx0) * invDx;
+            const yA = r.y + r.h - (toScale(e[2], p.yscale) - sy0) * invDy;
+            const yB = r.y + r.h - (toScale(e[3], p.yscale) - sy0) * invDy;
+            const dx0 = Math.min(xA, xB), dw = Math.abs(xB - xA);
+            const dy0 = Math.min(yA, yB), dh = Math.abs(yB - yA);
+            ctx.strokeStyle = highlightColor;
+            ctx.lineWidth = 2.6;
+            if (m.kind === "heatmap_row") {
+              const rowH = dh / Math.max(1, l.rows);
+              const ry = l.origin === "lower" ? (dy0 + dh - (m.idx + 1) * rowH) : (dy0 + m.idx * rowH);
+              ctx.strokeRect(dx0 + 1, ry + 1, Math.max(2, dw - 2), Math.max(2, rowH - 2));
+            } else {
+              const colW = dw / Math.max(1, l.cols);
+              const cx = dx0 + m.idx * colW;
+              ctx.strokeRect(cx + 1, dy0 + 1, Math.max(2, colW - 2), Math.max(2, dh - 2));
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      // Draw persistent brushed selection rectangle
+      if (state.brushBoxData && state.brushBoxData.panelIdx === pIdx) {
+        const bd = state.brushBoxData;
+        const bx0 = r.x + (toScale(bd.x0, p.xscale) - sx0) * invDx;
+        const bx1 = r.x + (toScale(bd.x1, p.xscale) - sx0) * invDx;
+        const by0 = r.y + r.h - (toScale(bd.y0, p.yscale) - sy0) * invDy;
+        const by1 = r.y + r.h - (toScale(bd.y1, p.yscale) - sy0) * invDy;
+        ctx.save();
+        ctx.fillStyle = "rgba(0, 158, 115, 0.10)";
+        ctx.strokeStyle = pinColor;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 3]);
+        ctx.fillRect(Math.min(bx0, bx1), Math.min(by0, by1), Math.abs(bx1 - bx0), Math.abs(by1 - by0));
+        ctx.strokeRect(Math.min(bx0, bx1), Math.min(by0, by1), Math.abs(bx1 - bx0), Math.abs(by1 - by0));
         ctx.restore();
       }
 
@@ -2905,12 +3419,86 @@ html, body {
     legendBar.querySelectorAll(".legend-chip").forEach(c => c.classList.remove("hidden"));
     state.searchQuery = "";
     state.searchMatches = [];
+    state.linkedTokens = [];
+    state.linkedMatches = [];
+    state.linkedSource = "";
+    state.brushedPoints = [];
+    state.brushBoxData = null;
+    renderLinkedCard();
+    renderBrushCard();
+    buildLineage();
     searchBox.value = "";
     searchCountEl.textContent = "";
     focusMatchesBtn.style.display = "none";
     computePanelRects();
     requestRender();
     showToast("View reset");
+  }
+
+  function executeBrush(panelIdx, x0, x1, y0, y1) {
+    const p = state.panels[panelIdx];
+    const sxLo = Math.min(toScale(x0, p.xscale), toScale(x1, p.xscale));
+    const sxHi = Math.max(toScale(x0, p.xscale), toScale(x1, p.xscale));
+    const syLo = Math.min(toScale(y0, p.yscale), toScale(y1, p.yscale));
+    const syHi = Math.max(toScale(y0, p.yscale), toScale(y1, p.yscale));
+    state.brushBoxData = { panelIdx, x0, x1, y0, y1 };
+    const pts = [];
+    const tokens = new Set();
+    const skipStatus = new Set(["up", "down", "ns", "yes", "no", "na"]);
+    for (let li = 0; li < p.layers.length; li++) {
+      const l = p.layers[li];
+      if ((l.type !== "scatter" && l.type !== "line") || (l.label && state.hiddenSeries.has(l.label))) continue;
+      for (let i = 0; i < l.n; i++) {
+        if (l.sx[i] >= sxLo && l.sx[i] <= sxHi && l.sy[i] >= syLo && l.sy[i] <= syHi) {
+          pts.push({ panelIdx, layerIdx: li, pointIdx: i });
+          if (tokens.size < 250 && l.meta) {
+            for (const [col, spec] of Object.entries(l.meta)) {
+              if (spec.kind === "cat" || (spec.kind === "str" && col === l.label_col)) {
+                const v = getMetaVal(l.meta, col, i);
+                for (const t of normTokens(v)) if (!skipStatus.has(t)) tokens.add(t);
+              }
+            }
+          }
+          if (pts.length >= 50000) break;
+        }
+      }
+    }
+    state.brushedPoints = pts;
+    renderBrushCard();
+    applyLinkedTokens(Array.from(tokens), "", true);
+    requestRender();
+  }
+
+  function renderBrushCard() {
+    const card = document.getElementById("brush-card");
+    const cnt = document.getElementById("brush-count");
+    const body = document.getElementById("brush-body");
+    if (state.brushedPoints.length === 0) {
+      card.style.display = "none";
+      return;
+    }
+    card.style.display = "block";
+    cnt.textContent = state.brushedPoints.length.toLocaleString();
+    const p = state.panels[state.brushBoxData.panelIdx];
+    body.innerHTML = `Selected <b>${state.brushedPoints.length.toLocaleString()}</b> points in <b>Panel ${escapeHtml(p.letter)}</b> (${state.linkedTokens.length} linked entit${state.linkedTokens.length === 1 ? "y" : "ies"} highlighted across panels).`;
+  }
+
+  function exportBrushedCsv() {
+    if (state.brushedPoints.length === 0) return;
+    const p = state.panels[state.brushedPoints[0].panelIdx];
+    const metaKeys = [];
+    for (const l of p.layers) {
+      if ((l.type === "scatter" || l.type === "line") && l.meta) {
+        for (const k of Object.keys(l.meta)) if (!metaKeys.includes(k)) metaKeys.push(k);
+      }
+    }
+    const rows = [["panel", "series", p.xlabel || "x", p.ylabel || "y", ...metaKeys]];
+    for (const bp of state.brushedPoints) {
+      const l = state.panels[bp.panelIdx].layers[bp.layerIdx];
+      rows.push([p.letter, l.label, l.x[bp.pointIdx], l.y[bp.pointIdx], ...metaKeys.map(k => getMetaVal(l.meta || {}, k, bp.pointIdx))]);
+    }
+    downloadCsv(rows, `${SCENE.stem}_panel${p.letter}_brushed.csv`);
+    showToast(`Downloaded ${state.brushedPoints.length.toLocaleString()} brushed points`);
   }
 
   // ---- Search Across All Labels & Metadata --------------------------------
@@ -3107,7 +3695,7 @@ html, body {
       if (!state.drag.moved) return;
       const p = state.panels[state.drag.panelIdx];
       showTooltip(null);
-      if (state.drag.mode === "box") {
+      if (state.drag.mode === "box" || state.drag.mode === "brush") {
         const r = p.rect;
         const cx = Math.max(r.x, Math.min(r.x + r.w, pos.x));
         const cy = Math.max(r.y, Math.min(r.y + r.h, pos.y));
@@ -3149,7 +3737,7 @@ html, body {
     state.drag = null;
     canvas.classList.remove("dragging");
 
-    if (d.moved && d.mode === "box" && state.boxRect) {
+    if (d.moved && (d.mode === "box" || d.mode === "brush") && state.boxRect) {
       const b = state.boxRect;
       state.boxRect = null;
       if (b.w > 8 && b.h > 8) {
@@ -3158,8 +3746,16 @@ html, body {
         const nx1 = fromScale(screenToScaleX(p, b.x + b.w), p.xscale);
         const ny0 = fromScale(screenToScaleY(p, b.y + b.h), p.yscale);
         const ny1 = fromScale(screenToScaleY(p, b.y), p.yscale);
-        applyXlim(p, [nx0, nx1]);
-        applyYlim(p, [ny0, ny1]);
+        if (d.mode === "box") {
+          applyXlim(p, [nx0, nx1]);
+          applyYlim(p, [ny0, ny1]);
+        } else {
+          executeBrush(d.panelIdx, nx0, nx1, ny0, ny1);
+          if (inspectorEl.classList.contains("collapsed")) {
+            inspectorEl.classList.remove("collapsed");
+            resizeCanvas();
+          }
+        }
       }
       requestRender();
       return;
@@ -3171,6 +3767,7 @@ html, body {
       if (hit) {
         state.selected = hit;
         if (e.shiftKey) togglePin(hit);
+        applyLinkedTokens(extractTokensFromDatum(hit), "", true);
         if (inspectorEl.classList.contains("collapsed")) {
           inspectorEl.classList.remove("collapsed");
           resizeCanvas();
@@ -3178,6 +3775,7 @@ html, body {
         renderInspector();
       } else {
         state.selected = null;
+        applyLinkedTokens([], "", true);
         renderInspector();
       }
       requestRender();
@@ -3200,10 +3798,24 @@ html, body {
     state.mode = m;
     document.getElementById("btn-mode-pan").classList.toggle("active", m === "pan");
     document.getElementById("btn-mode-box").classList.toggle("active", m === "box");
-    canvas.classList.toggle("box-zoom", m === "box");
+    document.getElementById("btn-mode-brush").classList.toggle("active", m === "brush");
+    canvas.classList.toggle("box-zoom", m === "box" || m === "brush");
   }
   document.getElementById("btn-mode-pan").addEventListener("click", () => setMode("pan"));
   document.getElementById("btn-mode-box").addEventListener("click", () => setMode("box"));
+  document.getElementById("btn-mode-brush").addEventListener("click", () => setMode("brush"));
+  document.getElementById("btn-clear-link").addEventListener("click", () => {
+    applyLinkedTokens([], "", true);
+    requestRender();
+  });
+  document.getElementById("btn-clear-brush").addEventListener("click", () => {
+    state.brushedPoints = [];
+    state.brushBoxData = null;
+    renderBrushCard();
+    applyLinkedTokens([], "", true);
+    requestRender();
+  });
+  document.getElementById("btn-csv-brush").addEventListener("click", exportBrushedCsv);
   document.getElementById("btn-zoom-in").addEventListener("click", () => zoomPanel(state.activePanelIdx, 0.72, null, null));
   document.getElementById("btn-zoom-out").addEventListener("click", () => zoomPanel(state.activePanelIdx, 1.38, null, null));
   document.getElementById("btn-reset").addEventListener("click", resetAll);
@@ -3244,9 +3856,18 @@ html, body {
     else if (e.key === "-") zoomPanel(state.activePanelIdx, 1.33, null, null);
     else if (e.key === "r" || e.key === "R" || e.key === "0") resetAll();
     else if (e.key === "b" || e.key === "B") setMode(state.mode === "box" ? "pan" : "box");
+    else if (e.key === "f" || e.key === "F") setMode(state.mode === "brush" ? "pan" : "brush");
     else if (e.key === "Escape") {
       if (state.maximizedPanelIdx !== null) { state.maximizedPanelIdx = null; computePanelRects(); requestRender(); }
-      else if (state.selected) { state.selected = null; renderInspector(); requestRender(); }
+      else if (state.selected || state.linkedMatches.length || state.brushedPoints.length) {
+        state.selected = null;
+        state.brushedPoints = [];
+        state.brushBoxData = null;
+        renderBrushCard();
+        applyLinkedTokens([], "", true);
+        renderInspector();
+        requestRender();
+      }
     }
   });
 
@@ -3272,18 +3893,24 @@ html, body {
       selected: state.selected,
       pins: state.pins.length,
       searchMatches: state.searchMatches.length,
+      linkedMatches: state.linkedMatches.length,
+      linkedPanels: new Set(state.linkedMatches.map(m => m.panelIdx)).size,
+      brushedPoints: state.brushedPoints.length,
       xlim: state.panels[0]?.xlim,
       ylim: state.panels[0]?.ylim,
     }),
     zoomIn: () => zoomPanel(state.activePanelIdx, 0.5, null, null),
     resetAll,
     runSearch,
+    selectByToken: (tok) => { applyLinkedTokens([tok], "api", true); requestRender(); return state.linkedMatches.length; },
+    brushRectData: (panelIdx, x0, x1, y0, y1) => { executeBrush(panelIdx, x0, x1, y0, y1); return state.brushedPoints.length; },
     clickNearestToData: (panelIdx, dataX, dataY) => {
       const p = state.panels[panelIdx];
       const px = dataToScreenX(p, toScale(dataX, p.xscale));
       const py = dataToScreenY(p, toScale(dataY, p.yscale));
       const hit = hitTest(px, py);
       state.selected = hit;
+      applyLinkedTokens(extractTokensFromDatum(hit), "", true);
       renderInspector();
       requestRender();
       return hit;
@@ -3323,6 +3950,11 @@ def export_interactive_html(
     subtitle: str | None = None,
     notes: str | None = None,
     metadata: dict[str, Any] | None = None,
+    link_key: str | list[str] | None = None,
+    upstream: list[str] | None = None,
+    script: str | None = None,
+    linked_figures: list[Any] | None = None,
+    downstream: list[str] | None = None,
     compress: str | bool = "auto",
 ) -> str:
     """Export a Matplotlib Figure directly to a standalone interactive HTML file."""
@@ -3336,6 +3968,11 @@ def export_interactive_html(
         subtitle=subtitle,
         notes=notes,
         metadata=metadata,
+        link_key=link_key,
+        upstream=upstream,
+        script=script,
+        linked_figures=linked_figures,
+        downstream=downstream,
         compress=compress,
     )
     html_text = render_scene_html(scene)

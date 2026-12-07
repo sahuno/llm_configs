@@ -184,10 +184,27 @@ DOM-per-dot SVG wrappers:
   plots. Clicking a dot opens the **Data Inspector** drawer; **Shift+Click**
   pins multiple dots into a side-by-side comparison table with TSV/CSV export.
 - **Zoom & explore:** Mouse-wheel zoom at cursor (`Shift` X-only, `Alt` Y-only),
-  click-drag pan, **Box Zoom** rectangle tool, synchronized `sharex`/`sharey`
-  multi-panel zooming, per-panel expand button (`⤢`), live search bar across
-  labels and metadata, **Reset View** button, Light + Sage Horizon Dark theme
-  toggle, and 1-click **Export CSV** (currently zoomed-in points) and **PNG 2×**.
+  click-drag pan, **Box Zoom** rectangle tool, **Brush** cross-panel selection
+  tool (`F`), synchronized `sharex`/`sharey` multi-panel zooming, per-panel
+  expand button (`⤢`), live search bar across labels and metadata, **Reset
+  View** button, Light + Sage Horizon Dark theme toggle, and 1-click **Export
+  CSV** (visible or brushed points) and **PNG 2×**.
+- **Cross-panel & cross-figure linking:** Pass `link_key="subfamily"` (or a
+  list of columns) to `attach_point_data()` / `save_figure()`, or rely on
+  automatic matching across scatter, line, bar, and heatmap tick labels.
+  Clicking any dot, bar, or heatmap row highlights all matching entities across
+  every panel, broadcasts live selection events (`postMessage`) when paired in
+  the Split-Screen Atlas, and appends `#select=<label>&focus=1` deep-links to
+  companion figures listed in `linked_figures=[...]`.
+- **Lineage & Run Figure Atlas (`build_figure_atlas`):** Pass `upstream=[...]`,
+  `script=...`, `linked_figures=[...]`, and `downstream=[...]` to
+  `save_figure()` to display provenance inside the Data Inspector. Run
+  `build_figure_atlas("results/<run>")` (or `/figure-manifest --atlas
+  results/<run>`) to compile `figures/html/index.html` — a standalone offline
+  Run Atlas with cross-figure search, an interactive **Inputs → Scripts →
+  Figures → Plates** dependency DAG (with staleness and blast-radius
+  highlighting), and a **Split-Screen Linked Explorer** for live cross-figure
+  brushing across separate HTML files.
 - **Rich metadata (3 ways):**
   1. `attach_point_data(artist, df, label_col="gene")` right after `ax.scatter` / `ax.plot` / `ax.bar`.
   2. `save_figure(fig, stem, data=df)` (or `data={ax: df}` / `data={artist: df}`).

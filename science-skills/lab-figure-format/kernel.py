@@ -7,20 +7,22 @@ FALLBACK_CHAIN = ("Arial", "Helvetica", "DejaVu Sans")
 SIZE_LADDER = (8, 7, 6)
 
 
-def _load_interactive_module():
-    """Load sibling interactive_html.py regardless of caller sys.path."""
+def _load_sibling_module(filename, mod_name):
+    """Load a sibling module regardless of caller sys.path."""
     here = os.path.dirname(os.path.abspath(__file__))
-    mod_path = os.path.join(here, "interactive_html.py")
-    spec = importlib.util.spec_from_file_location("_lab_figure_interactive_html", mod_path)
+    mod_path = os.path.join(here, filename)
+    spec = importlib.util.spec_from_file_location(mod_name, mod_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-_ihtml = _load_interactive_module()
+_ihtml = _load_sibling_module("interactive_html.py", "_lab_figure_interactive_html")
+_atlas = _load_sibling_module("figure_atlas.py", "_lab_figure_atlas")
 attach_point_data = _ihtml.attach_point_data
 export_interactive_html = _ihtml.export_interactive_html
 verify_interactive_html = _ihtml.verify_interactive_html
+build_figure_atlas = _atlas.build_figure_atlas
 
 
 def house_style(font=None, family="sans-serif", sizes=None, verbose=True):
@@ -88,15 +90,18 @@ def available_fonts(filter_common=True):
 def save_figure(fig, stem, outdir="figures", formats=("png", "pdf", "svg", "html"),
                 svg_text="none", dpi=300, verbose=True, *,
                 data=None, title=None, subtitle=None, notes=None,
-                metadata=None, html_compress="auto"):
+                metadata=None, link_key=None, upstream=None, script=None,
+                linked_figures=None, downstream=None, html_compress="auto"):
     """Write `fig` to <outdir>/<fmt>/<stem>.<fmt> for each format.
 
     png  : raster, for slides and quick viewing
     pdf  : vector, fonts embedded as a TrueType subset -- the submission format
     svg  : vector, editable in Illustrator/Inkscape
     html : standalone offline interactive HTML5 Canvas viewer (zoom/pan,
-           box-zoom, O(1) dot click inspector, search, CSV/PNG export, zero
-           DOM-per-dot memory bloat even at 100,000+ points)
+           box-zoom, cross-panel brush & linked entity highlighting, O(1) dot
+           click inspector, deep-link URL hashes, cross-figure postMessage
+           sync, search, CSV/PNG export, zero DOM-per-dot memory bloat even at
+           100,000+ points)
 
     svg_text="none" keeps text as <text> elements (editable and searchable, but
     the opener needs the font installed). svg_text="path" converts glyphs to
@@ -104,7 +109,12 @@ def save_figure(fig, stem, outdir="figures", formats=("png", "pdf", "svg", "html
 
     data : optional DataFrame or dict mapping artist/axes/label -> DataFrame,
            embedded into the interactive HTML inspector (or attach directly on
-           an artist with `attach_point_data(artist, df)`).
+           an artist with `attach_point_data(artist, df, link_key=...)`).
+    link_key : column name or list of columns shared across panels / figures
+               for linked brushing and cross-highlighting.
+    upstream / script / linked_figures / downstream : provenance & dependency
+               links displayed in the Data Inspector and indexed by
+               `build_figure_atlas()`.
 
     For dense scatter plots pass rasterized=True to the plotting call first --
     see rasterize_dense() -- or vector files balloon (one XML element per point).
@@ -126,6 +136,11 @@ def save_figure(fig, stem, outdir="figures", formats=("png", "pdf", "svg", "html
                 subtitle=subtitle,
                 notes=notes,
                 metadata=metadata,
+                link_key=link_key,
+                upstream=upstream,
+                script=script,
+                linked_figures=linked_figures,
+                downstream=downstream,
                 compress=html_compress,
             )
         else:

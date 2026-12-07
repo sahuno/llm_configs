@@ -42,8 +42,17 @@ with tempfile.TemporaryDirectory() as d:
     html_fig = run_dir / "figures" / "html" / "volcano.html"; html_fig.write_text("<html></html>")
     r = run("--check", run_dir)
     check("check flags an unindexed interactive HTML figure", r.returncode == 1 and "volcano.html" in r.stdout)
-    r = run("--figure", html_fig, "--script", script, "--inputs", "a.tsv")
-    check("records an interactive HTML figure", r.returncode == 0)
+    r = run("--figure", html_fig, "--script", script, "--inputs", "a.tsv", "--depends-on", str(fig))
+    check("records an interactive HTML figure with depends-on", r.returncode == 0)
+    check("depends_on column written", "volcano.pdf" in idx.read_text())
+
+    r = run("--atlas", run_dir)
+    atlas_html = run_dir / "figures" / "html" / "index.html"
+    check("atlas command exits 0 and writes index.html", r.returncode == 0 and atlas_html.exists(), r.stderr[:120])
+    # Atlas index.html must not be flagged as an unindexed orphan figure
+    r = run("--figure", orphan, "--script", script, "--inputs", "a.tsv")
+    r = run("--check", run_dir)
+    check("check ignores generated html/index.html atlas", r.returncode == 0, r.stdout[:120])
 
     r = run("--figure", d / "nope.pdf"); check("missing figure errors", r.returncode == 1)
     r = run(); check("no args is a usage error", r.returncode == 2)

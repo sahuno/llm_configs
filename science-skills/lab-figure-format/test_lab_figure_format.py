@@ -29,6 +29,7 @@ DEFAULT_FONT = _MOD.DEFAULT_FONT
 FALLBACK_CHAIN = _MOD.FALLBACK_CHAIN
 SIZE_LADDER = _MOD.SIZE_LADDER
 attach_point_data = _MOD.attach_point_data
+build_figure_atlas = _MOD.build_figure_atlas
 check_print_size = _MOD.check_print_size
 export_interactive_html = _MOD.export_interactive_html
 figure_size = _MOD.figure_size
@@ -231,3 +232,89 @@ def test_house_style_constants_preserved_for_plate_gate():
     assert DEFAULT_FONT == "Arial"
     assert FALLBACK_CHAIN[0] == "Arial"
     assert SIZE_LADDER == (8, 7, 6)
+
+
+def test_cross_panel_linking_lineage_and_run_atlas_with_staleness(tmp_path):
+    """End-to-end test: linked multi-panel figure + sibling figure + Run Atlas DAG + staleness."""
+    run_dir = tmp_path / "20261206_mm10_te_demo"
+    fig_dir = run_dir / "figures"
+    data_tsv = run_dir / "deseq2_te.tsv"
+    script_py = run_dir / "01_plot_te.py"
+    run_dir.mkdir(parents=True)
+    data_tsv.write_text("locus_id\tsubfamily\tlog2FC\n", encoding="utf-8")
+    script_py.write_text("# plot script\n", encoding="utf-8")
+
+    # Figure 1: 2-panel linked volcano + subfamily heatmap
+    fig1, (ax1, ax2) = plt.subplots(1, 2, figsize=figure_size("wide", height=3.2))
+    sc = ax1.scatter([-2.1, 3.4, 3.8], [5.2, 9.1, 11.4], c=["#0072B2", "#D55E00", "#D55E00"], s=18, label="TE loci")
+    attach_point_data(
+        sc,
+        pd.DataFrame({
+            "locus_id": ["L1_a", "L1MdF_I_loc1", "B2_Mm1a_loc2"],
+            "subfamily": ["L1MdA_I", "L1MdF_I", "B2_Mm1a"],
+        }),
+        label_col="locus_id",
+        link_key=["locus_id", "subfamily"],
+    )
+    ax1.set_title("Volcano")
+    ax2.imshow(np.array([[1.2, 2.3], [0.4, 1.9]]), cmap="RdBu_r", aspect="auto")
+    ax2.set_yticks([0, 1])
+    ax2.set_yticklabels(["B2_Mm1a", "L1MdF_I"])
+    ax2.set_xticks([0, 1])
+    ax2.set_xticklabels(["DMSO", "Combo"])
+    ax2.set_title("Heatmap")
+
+    save_figure(
+        fig1, "te_volcano", outdir=str(fig_dir), verbose=False,
+        link_key="subfamily",
+        upstream=[str(data_tsv)],
+        script=str(script_py),
+        linked_figures=[{"stem": "te_bars", "title": "Class Bars", "path": "te_bars.html", "relation": "companion"}],
+        downstream=["docs/manuscript/figures/plate_fig1.pdf"],
+    )
+    plt.close(fig1)
+
+    # Verify lineage, link_keys, entities, and cross-figure sync hooks in Figure 1
+    f1_html = fig_dir / "html" / "te_volcano.html"
+    scene1 = _extract_scene(f1_html)
+    assert scene1["link_keys"] == ["subfamily"]
+    assert scene1["lineage"]["upstream"] == [str(data_tsv)]
+    assert scene1["lineage"]["linked_figures"][0]["stem"] == "te_bars"
+    assert scene1["lineage"]["downstream"] == ["docs/manuscript/figures/plate_fig1.pdf"]
+    assert "B2_Mm1a" in scene1["entities"]
+    f1_text = f1_html.read_text(encoding="utf-8")
+    assert "lab-figure-select" in f1_text and "lab-figure-sync" in f1_text and "applyUrlHash" in f1_text
+
+    # Figure 2: companion bar chart sharing the same upstream input
+    fig2, ax_b = plt.subplots(figsize=figure_size("single"))
+    bars = ax_b.bar([0, 1], [120, 85], color=["#D55E00", "#0072B2"])
+    attach_point_data(bars, {"subfamily": ["B2_Mm1a", "L1MdF_I"], "count": [120, 85]}, label_col="subfamily", link_key="subfamily")
+    ax_b.set_xticks([0, 1])
+    ax_b.set_xticklabels(["B2_Mm1a", "L1MdF_I"])
+    save_figure(fig2, "te_bars", outdir=str(fig_dir), verbose=False, upstream=[str(data_tsv)], script=str(script_py))
+    plt.close(fig2)
+
+    # Touch upstream TSV 5 seconds into the future to verify staleness detection
+    future = time.time() + 5.0
+    os.utime(data_tsv, (future, future))
+
+    atlas_res = build_figure_atlas(run_dir)
+    assert atlas_res["figures"] == 2
+    assert atlas_res["inputs"] == 1
+    assert atlas_res["scripts"] == 1
+    assert atlas_res["edges"] >= 4
+    assert set(atlas_res["stale_figures"]) == {"te_volcano", "te_bars"}
+
+    atlas_path = tmp_path / "20261206_mm10_te_demo" / "figures" / "html" / "index.html"
+    assert atlas_path.exists()
+    atlas_text = atlas_path.read_text(encoding="utf-8")
+    assert not re.findall(r'(?:src|href)\s*=\s*["\']https?://[^"\']+["\']', atlas_text, flags=re.I)
+
+    node = shutil.which("node")
+    if node:
+        scripts = re.findall(r"<script>(.*?)</script>", atlas_text, flags=re.S)
+        assert len(scripts) == 1
+        js_file = tmp_path / "atlas.js"
+        js_file.write_text(scripts[0], encoding="utf-8")
+        r = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr

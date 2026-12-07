@@ -317,7 +317,10 @@ All genome paths (fasta, gtf, chrom.sizes, CpG islands) are in `$SITE_CONFIG/dat
 - **Figure size**: Default to the largest reasonable size for the context.
 
 Record every figure with `/figure-manifest` as it is written — script, commit,
-inputs. `/figure-manifest --check <run>` before assembling a manuscript.
+inputs, and linked/upstream figures (`--depends-on`). Run `/figure-manifest --check <run>`
+before assembling a manuscript, and `/figure-manifest --atlas <run>` to mint the
+standalone interactive Run Figure Atlas (`figures/html/index.html`, with
+dependency graph, staleness/blast-radius checks, and split-screen linked brushing).
 
 ### Two Figure Locations
 - **`results/{run}/figures/{png,pdf,svg,html}/`** — individual analysis figures, written by scripts during analysis.

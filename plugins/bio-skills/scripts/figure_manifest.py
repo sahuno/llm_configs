@@ -30,8 +30,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-HEADER = ["figure", "script", "git_commit", "inputs", "date", "notes"]
+HEADER = ["figure", "script", "git_commit", "inputs", "date", "notes", "depends_on"]
 FIG_EXT = {".png", ".pdf", ".svg", ".html", ".tiff", ".eps"}
+ATLAS_NAMES = {"index.html"}
 
 
 def git_commit(path: Path) -> str:
@@ -64,7 +65,8 @@ def index_path(run_dir: Path) -> Path:
     return run_dir / "figure_index.tsv"
 
 
-def append(figure: Path, script: Path | None, inputs: list[str], notes: str) -> int:
+def append(figure: Path, script: Path | None, inputs: list[str], notes: str,
+           depends_on: list[str] | None = None) -> int:
     if not figure.exists():
         print(f"error: {figure} does not exist", file=sys.stderr)
         return 1
@@ -78,6 +80,7 @@ def append(figure: Path, script: Path | None, inputs: list[str], notes: str) -> 
         ";".join(inputs) if inputs else "UNRECORDED",
         dt.date.today().isoformat(),
         notes or "",
+        ";".join(depends_on) if depends_on else "",
     ]
     with idx.open("a") as fh:
         if new:
@@ -107,7 +110,10 @@ def check(run_dir: Path) -> int:
         for line in idx.read_text().splitlines():
             if line and not line.startswith("#"):
                 recorded.add(line.split("\t")[0])
-    found = [p for p in run_dir.rglob("*") if p.suffix.lower() in FIG_EXT]
+    found = [
+        p for p in run_dir.rglob("*")
+        if p.suffix.lower() in FIG_EXT and not (p.name in ATLAS_NAMES and p.parent.name == "html")
+    ]
     missing = [p for p in found if str(p) not in recorded]
     print(f"{len(found)} figure(s), {len(found) - len(missing)} indexed")
     for m in missing:
@@ -118,24 +124,50 @@ def check(run_dir: Path) -> int:
     return 1 if missing else 0
 
 
+def build_atlas(run_dir: Path, out_html: Path | None = None) -> int:
+    """Compile an interactive Run Figure Atlas & Dependency Graph HTML."""
+    import importlib.util
+    candidates = [
+        Path(__file__).resolve().parents[3] / "science-skills" / "lab-figure-format" / "figure_atlas.py",
+        Path.home() / "projects" / "llm_configs" / "science-skills" / "lab-figure-format" / "figure_atlas.py",
+    ]
+    mod_path = next((c for c in candidates if c.exists()), None)
+    if mod_path is None:
+        print("error: figure_atlas.py not found alongside llm_configs/science-skills/lab-figure-format/", file=sys.stderr)
+        return 1
+    spec = importlib.util.spec_from_file_location("_lab_figure_atlas", str(mod_path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    res = mod.build_figure_atlas(run_dir, out_html=out_html)
+    print(f"atlas written -> {res['path']} ({res['figures']} figures, {res['edges']} links, {res['size_kb']} kB)")
+    if res["stale_figures"]:
+        print(f"  WARNING: stale figure(s) older than upstream inputs: {', '.join(res['stale_figures'])}", file=sys.stderr)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--figure", type=Path)
     ap.add_argument("--script", type=Path)
     ap.add_argument("--inputs", nargs="*", default=[])
+    ap.add_argument("--depends-on", nargs="*", default=[], help="Related or upstream figure paths/stems")
     ap.add_argument("--notes", default="")
     ap.add_argument("--list", type=Path, metavar="RUN_DIR")
     ap.add_argument("--check", type=Path, metavar="RUN_DIR")
-    ap.add_argument("--version", action="version", version="%(prog)s 1.0.0")
+    ap.add_argument("--atlas", type=Path, metavar="RUN_DIR", help="Mint interactive Run Figure Atlas & dependency DAG HTML")
+    ap.add_argument("--atlas-out", type=Path, default=None, help="Optional custom output path for --atlas")
+    ap.add_argument("--version", action="version", version="%(prog)s 1.1.0")
     args = ap.parse_args()
 
     if args.list:
         return show(args.list)
     if args.check:
         return check(args.check)
+    if args.atlas:
+        return build_atlas(args.atlas, out_html=args.atlas_out)
     if args.figure:
-        return append(args.figure, args.script, args.inputs, args.notes)
-    ap.error("give --figure, --list or --check")
+        return append(args.figure, args.script, args.inputs, args.notes, depends_on=args.depends_on)
+    ap.error("give --figure, --list, --check, or --atlas")
 
 
 if __name__ == "__main__":
