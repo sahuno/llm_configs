@@ -1352,14 +1352,21 @@ IGV_DRAWER_JS = r"""
           const meth = rd.m.filter(x => x[1] >= 128).length;
           rows.push(["5mC calls", `${meth}/${rd.m.length} methylated`]);
         }
-        tooltipEl.innerHTML = `<div class="tt-title">${escapeHtml(rd.q || "Read")}</div><div class="tt-grid">${rows.map(([k, v]) => `<div class="tt-k">${escapeHtml(k)}</div><div class="tt-v">${escapeHtml(v)}</div>`).join("")}</div>`;
-        tooltipEl.classList.add("visible");
-        positionTooltip(ev.clientX, ev.clientY);
+        tooltipEl.innerHTML = `<div class="tooltip-title">${escapeHtml(rd.q || "Read")}</div>${rows.map(([k, v]) => `<div class="tooltip-row"><span>${escapeHtml(k)}</span><span class="tooltip-val">${escapeHtml(v)}</span></div>`).join("")}`;
+        tooltipEl.style.display = "block";
+        const tw = tooltipEl.offsetWidth || 240;
+        const th = tooltipEl.offsetHeight || 110;
+        let lx = ev.clientX + 14;
+        let ly = ev.clientY - th - 12;
+        if (lx + tw > window.innerWidth - 10) lx = ev.clientX - tw - 14;
+        if (ly < 8) ly = ev.clientY + 14;
+        tooltipEl.style.left = `${Math.max(8, lx)}px`;
+        tooltipEl.style.top = `${Math.max(8, ly)}px`;
       } else {
-        tooltipEl.classList.remove("visible");
+        tooltipEl.style.display = "none";
       }
     };
-    cv.onmouseleave = () => tooltipEl.classList.remove("visible");
+    cv.onmouseleave = () => { tooltipEl.style.display = "none"; };
   }
 
   function exportBedForItems(items, filename) {
