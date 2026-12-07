@@ -165,6 +165,39 @@ workflow viewer, dashboard, or visual prototype to collaborators or PIs.
 - **Verification:** Run `save_figure(fig, stem)` with `house_style()` on macOS
   and confirm all 4 files (`png`, `pdf`, `svg`, `html`) write non-empty outputs.
 
+## 10. `Float32Array` silently corrupts genomic coordinates above 16.7 Mb
+
+- **Symptom:** Genomic `start`/`end` coordinates on chromosomes longer than 16.7 Mb
+  (e.g. `chr11:105,919,071–105,924,386`) display rounded off by 1–8 bp
+  (`105,919,072–105,924,384`) or in scientific notation (`1.059e+8`).
+- **Cause:** IEEE-754 `Float32` has only 24 bits of significand (`2^24 = 16,777,216`),
+  so integers above 16.7 million lose single-base-pair precision; generic number
+  formatters switch to exponential notation above `1e5`.
+- **Fix:** Pack integer metadata columns whose values fit in signed 32-bit range
+  (`±2.14e9`, covering every human/mouse chromosome to exact 1 bp) as
+  `Int32Array` (`dtype="i32"`), and format integer fields with comma grouping
+  (`toLocaleString()`) rather than scientific notation.
+- **Verification:** Embed `chr11:105919071-105924386` in a 50,000-point figure,
+  click the dot in live Chrome, and assert exact `105919071` and `105924386`.
+
+## 11. Async DOM-append race and pre-layout canvas stretching in flex panes
+
+- **Symptom:** Triggering two rapid renders (e.g., opening a 2-locus IGV compare
+  view and toggling theme immediately) duplicates panes (4–5 panes instead of 2),
+  or leaves the first flex pane horizontally squished because its canvas was
+  measured at 100% width before sibling pane 2 was appended.
+- **Cause:** Clearing `innerHTML` before an `await` allows concurrent async calls
+  to append interleaved children; calling `getBoundingClientRect()` on pane 1
+  before mounting pane 2 measures pre-split width (`890px`), then flexbox shrinks
+  it to `445px` CSS.
+- **Fix:** Guard async renderers with a monotonic sequence counter
+  (`const seq = ++loadSeq; ... if (seq !== loadSeq) return;`), clear and mount
+  ALL flex sibling panes first, and measure/draw canvases only after the full
+  flex row is in the DOM.
+- **Verification:** Trigger rapid compare + theme toggle in Chrome CDP, assert
+  exact pane count (`2`) and identical HiDPI `width / cssWidth == dpr` on both
+  canvases.
+
 ---
 
 ## Mandatory 6-point live browser QA checklist (before sending to collaborators)

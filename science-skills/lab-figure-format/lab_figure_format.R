@@ -323,6 +323,7 @@
 save_figure_4fmt <- function(plot, stem, outdir = "figures", width = 7.2, height = 5.0,
                              dpi = 300, formats = c("png", "pdf", "svg", "html"),
                              data = NULL, title = NULL, notes = NULL,
+                             igv = NULL,
                              python_bin = Sys.which("python3"), verbose = TRUE) {
   written <- character(0)
   for (fmt in formats) {
@@ -350,7 +351,13 @@ save_figure_4fmt <- function(plot, stem, outdir = "figures", width = 7.2, height
         tmp_json <- tempfile(fileext = ".json")
         on.exit(unlink(tmp_json), add = TRUE)
         jsonlite::write_json(scene, tmp_json, auto_unbox = TRUE, digits = 6, null = "null")
-        rc <- system2(python_bin, c(compiler, "--scene-json", tmp_json, "--out", out_path))
+        cli_args <- c(compiler, "--scene-json", tmp_json, "--out", out_path)
+        if (is.list(igv)) {
+          if (!is.null(igv$genome)) cli_args <- c(cli_args, "--igv-genome", as.character(igv$genome))
+          if (!is.null(igv$manifest)) cli_args <- c(cli_args, "--igv-manifest", as.character(igv$manifest))
+          if (!is.null(igv$server_url)) cli_args <- c(cli_args, "--igv-server", as.character(igv$server_url))
+        }
+        rc <- system2(python_bin, cli_args)
         if (rc != 0) stop("interactive_html.py failed with exit code ", rc)
         written <- c(written, out_path)
       } else if (requireNamespace("plotly", quietly = TRUE) && requireNamespace("htmlwidgets", quietly = TRUE)) {

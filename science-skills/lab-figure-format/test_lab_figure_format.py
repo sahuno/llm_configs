@@ -318,3 +318,177 @@ def test_cross_panel_linking_lineage_and_run_atlas_with_staleness(tmp_path):
         js_file.write_text(scripts[0], encoding="utf-8")
         r = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
+
+
+def test_click_a_dot_igv_bridge_and_server(tmp_path):
+    """Verify genomic auto-detection, IGV manifest/embedded tracks, live server, and JS syntax."""
+    import importlib.util
+    import urllib.request
+    import threading
+
+    from pathlib import Path
+    skill_dir = Path(_HERE)
+    igv_bridge_path = skill_dir / "igv_bridge.py"
+    spec_b = importlib.util.spec_from_file_location("_test_igv_bridge", igv_bridge_path)
+    igv_bridge = importlib.util.module_from_spec(spec_b)
+    spec_b.loader.exec_module(igv_bridge)
+
+    srv_path = skill_dir / "igv_locus_server.py"
+    spec_s = importlib.util.spec_from_file_location("_test_igv_server", srv_path)
+    igv_srv = importlib.util.module_from_spec(spec_s)
+    spec_s.loader.exec_module(igv_srv)
+
+    # 1. Parse locus strings cleanly
+    p1 = igv_bridge.parse_locus_string("IAPEz-int.1.chr11:105919071-105924386.-")
+    assert p1 == {"chr": "chr11", "start": 105919071, "end": 105924386, "strand": "-"}
+    assert igv_bridge.normalize_genome_name("GRCm39") == "mm39"
+
+    # 2. Non-genomic plot must NOT include IGV drawer bloat
+    fig_ng, ax_ng = plt.subplots(figsize=figure_size("single"))
+    sc_ng = ax_ng.scatter([1, 2, 3], [4, 5, 6])
+    attach_point_data(sc_ng, {"sample": ["S1", "S2", "S3"], "score": [1.0, 2.0, 3.0]}, label_col="sample")
+    ng_dir = tmp_path / "nongeno"
+    save_figure(fig_ng, "non_genomic", outdir=str(ng_dir), formats=("html",), verbose=False)
+    plt.close(fig_ng)
+    ng_html = (ng_dir / "html" / "non_genomic.html").read_text(encoding="utf-8")
+    assert "igv-drawer" not in ng_html
+    assert "igv" not in _extract_scene(ng_dir / "html" / "non_genomic.html")
+
+    # 3. Genomic volcano plot with manifest + synthetic embedded mini-track
+    gal_dir = tmp_path / "igv_gallery"
+    (gal_dir / "png").mkdir(parents=True)
+    # 1x1 valid PNG stub
+    png_stub = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+        b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    (gal_dir / "png" / "ervk_0001.png").write_bytes(png_stub)
+    man_tsv = gal_dir / "master_gallery_manifest.tsv"
+    man_tsv.write_text(
+        "#uid\tlocus\tchr\tstart\tend\twindow\timg_rel\n"
+        "ervk_0001\tIAPEz-int.1.chr11:105919071-105924386.-\tchr11\t105919071\t105924386\tchr11:105917071-105926386\tpng/ervk_0001.png\n",
+        encoding="utf-8",
+    )
+
+    emb_track = {
+        "schema": "lab-igv-window/v1",
+        "genome": "mm39",
+        "chr": "chr11",
+        "ws": 105917071,
+        "we": 105926386,
+        "target_start": 105919071,
+        "target_end": 105924386,
+        "target_strand": "-",
+        "nbins": 40,
+        "tracks": [{
+            "name": "DMSO",
+            "color": "#0072b2",
+            "cov_p": [2] * 40,
+            "cov_m": [15 if 10 <= i <= 30 else 1 for i in range(40)],
+            "ymax": 30,
+            "n_reads": 42,
+            "n_shown": 2,
+            "n_mapq0": 4,
+            "junctions": [[105919500, 105921000, 6, 1]],
+            "reads": [
+                {"s": 105919100, "e": 105921200, "r": 0, "st": 1, "mq": 60, "b": [[105919100, 105919500], [105921000, 105921200]], "q": "read_1"},
+                {"s": 105920000, "e": 105923000, "r": 1, "st": 0, "mq": 0, "b": [[105920000, 105923000]], "q": "read_2"},
+            ],
+            "n_rows": 2,
+        }],
+        "annotations": [{"name": "RetroEM", "color": "#d55e00", "features": [{"s": 105919071, "e": 105924386, "name": "IAPEz-int", "strand": "-", "blocks": []}]}],
+    }
+
+    fig_g, ax_g = plt.subplots(figsize=figure_size("wide"))
+    sc_g = ax_g.scatter([-1.45, 2.92], [37.2, 18.5], c=["#0072B2", "#D55E00"])
+    attach_point_data(
+        sc_g,
+        {
+            "locus": ["IAPEz-int.1.chr11:105919071-105924386.-", "IAPEY4_I.1.chr7:47773871-47782189.-"],
+            "subfamily": ["IAPEz-int", "IAPEY4_I"],
+            "chr": ["chr11", "chr7"],
+            "start": [105919071, 47773871],
+            "end": [105924386, 47782189],
+            "strand": ["-", "-"],
+        },
+        label_col="locus",
+        link_key=["locus", "subfamily"],
+    )
+    g_dir = tmp_path / "geno_fig"
+    save_figure(
+        fig_g,
+        "volcano_igv",
+        outdir=str(g_dir),
+        formats=("html",),
+        verbose=False,
+        igv={
+            "genome": "mm39",
+            "manifest": str(man_tsv),
+            "embedded_tracks": {"IAPEz-int.1.chr11:105919071-105924386.-": emb_track},
+        },
+    )
+    plt.close(fig_g)
+    g_html_path = g_dir / "html" / "volcano_igv.html"
+    v = verify_interactive_html(str(g_html_path))
+    assert v["ok"], f"IGV HTML failed verification: {v}"
+    assert v["external_refs"] == []
+    scene_g = _extract_scene(g_html_path)
+    assert scene_g["igv"]["enabled"] is True
+    assert scene_g["igv"]["genome"] == "mm39"
+    assert scene_g["igv"]["snapshot_count"] >= 2
+    assert scene_g["igv"]["embedded_count"] == 1
+
+    # Node JS syntax check on IGV-enabled HTML
+    node = shutil.which("node")
+    if node:
+        scripts = re.findall(r"<script>(.*?)</script>", g_html_path.read_text(encoding="utf-8"), flags=re.S)
+        assert len(scripts) == 1
+        js_file = tmp_path / "volcano_igv.js"
+        js_file.write_text(scripts[0], encoding="utf-8")
+        r = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+
+    # 4. Live HTTP server test (using pure in-memory BED annotation — works without pysam too)
+    bed_file = tmp_path / "te.bed"
+    bed_file.write_text("#chrom\tstart\tend\tname\tscore\tstrand\nchr11\t105919071\t105924386\tIAPEz-int\t1\t-\n", encoding="utf-8")
+    eng = igv_srv.LocusTrackEngine(genome="mm39", bam_specs=[], annotation_specs=[{"name": "TEs", "path": str(bed_file)}])
+    srv = igv_srv.serve_igv_locus_server(eng, host="127.0.0.1", port=0)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f"http://127.0.0.1:{port}/health", timeout=3) as resp:
+            assert resp.headers.get("Access-Control-Allow-Origin") == "*"
+            h = json.loads(resp.read().decode("utf-8"))
+            assert h["ok"] is True and h["genome"] == "mm39"
+        with opener.open(f"http://127.0.0.1:{port}/window?chr=chr11&start=105917071&end=105926386", timeout=3) as resp:
+            assert resp.headers.get("X-Cache") == "MISS"
+            w = json.loads(resp.read().decode("utf-8"))
+            assert len(w["annotations"][0]["features"]) == 1
+        with opener.open(f"http://127.0.0.1:{port}/window?chr=chr11&start=105917071&end=105926386", timeout=3) as resp:
+            assert resp.headers.get("X-Cache") == "HIT"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # 5. Turbo batch script generator test
+    turbo_path = skill_dir.parent.parent / "plugins" / "bio-skills" / "skills" / "igv-batch-gallery" / "scripts" / "igv_batch_turbo.py"
+    spec_t = importlib.util.spec_from_file_location("_test_igv_turbo", turbo_path)
+    turbo = importlib.util.module_from_spec(spec_t)
+    spec_t.loader.exec_module(turbo)
+    btxt = turbo.build_turbo_batch_script(
+        genome="mm39",
+        snapshot_dir="/tmp/png",
+        mini_bams=["/tmp/t0.bam", "/tmp/t1.bam"],
+        bed_tracks=["/tmp/te.bed"],
+        loci=[
+            {"uid": "u1", "chr": "chr11", "ws": 100, "we": 500, "png_name": "u1.png"},
+            {"uid": "u2", "chr": "chr2", "ws": 200, "we": 900, "png_name": "u2.png"},
+        ],
+        ymax_by_uid={"u1": 120, "u2": 40},
+    )
+    assert "\nnew\n" not in btxt
+    assert btxt.count("load /tmp/t0.bam") == 1
+    assert "goto chr11:100-500" in btxt and "setDataRange 0,120" in btxt and "snapshot u1.png" in btxt

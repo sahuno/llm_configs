@@ -21,6 +21,7 @@ from __future__ import annotations
 import base64
 import datetime as _dt
 import html as _html
+import importlib.util
 import json
 import math
 import os
@@ -31,6 +32,20 @@ import zlib
 from typing import Any
 
 import numpy as np
+
+
+def _load_igv_bridge():
+    here = os.path.dirname(os.path.abspath(__file__))
+    mod_path = os.path.join(here, "igv_bridge.py")
+    if not os.path.exists(mod_path):
+        return None
+    spec = importlib.util.spec_from_file_location("_lab_figure_igv_bridge", mod_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+_IGV_BRIDGE = _load_igv_bridge()
 
 __all__ = [
     "attach_point_data",
@@ -190,6 +205,14 @@ def _pack_float32(arr: np.ndarray, compress: bool) -> dict[str, Any]:
     return p
 
 
+def _pack_int32(arr: np.ndarray, compress: bool) -> dict[str, Any]:
+    i32 = np.ascontiguousarray(arr, dtype="<i4")
+    p = _pack_bytes(i32.tobytes(), compress=compress)
+    p["dtype"] = "i32"
+    p["n"] = int(i32.size)
+    return p
+
+
 def _pack_uint(arr: np.ndarray, compress: bool) -> dict[str, Any]:
     mx = int(arr.max()) if arr.size else 0
     if mx <= 255:
@@ -275,12 +298,21 @@ def _pack_columnar_meta(
                 is_num = False
                 break
         if is_num:
-            arr = np.array(nums, dtype=np.float32)
-            # Check if integer-like for nicer formatting
-            finite = arr[np.isfinite(arr)]
-            is_int = bool(finite.size > 0 and np.all(finite == np.floor(finite)) and np.max(np.abs(finite)) < 1e7)
-            entry = _pack_float32(arr, compress=compress)
-            entry["kind"] = "int" if is_int else "num"
+            arr64 = np.array(nums, dtype=np.float64)
+            finite = arr64[np.isfinite(arr64)]
+            all_finite = finite.size == arr64.size and arr64.size > 0
+            is_int = bool(
+                all_finite
+                and np.all(finite == np.floor(finite))
+                and np.max(np.abs(finite)) <= 2_147_483_647
+            )
+            if is_int:
+                entry = _pack_int32(arr64.astype(np.int32), compress=compress)
+                entry["kind"] = "int"
+            else:
+                arr = arr64.astype(np.float32)
+                entry = _pack_float32(arr, compress=compress)
+                entry["kind"] = "num"
             packed[name] = entry
             continue
 
@@ -527,6 +559,22 @@ def _collect_entity_preview(panels: list[dict[str, Any]], cap: int = 500) -> lis
     return list(seen.keys())
 
 
+def _detect_genomic_columns(panels: list[dict[str, Any]]) -> bool:
+    """Return True if any panel layer carries genomic coordinate columns or locus strings."""
+    chr_cols = {"chr", "chrom", "chromosome", "seqnames", "seqname"}
+    start_cols = {"start", "pos", "txstart", "begin"}
+    locus_cols = {"locus", "window", "region", "coord", "coordinates", "locus_id"}
+    for p in panels:
+        for l in p.get("layers", []):
+            meta = l.get("meta") or {}
+            low = {k.lower(): k for k in meta}
+            if (chr_cols & low.keys()) and (start_cols & low.keys()):
+                return True
+            if locus_cols & low.keys():
+                return True
+    return False
+
+
 def extract_figure_scene(
     fig,
     *,
@@ -541,6 +589,8 @@ def extract_figure_scene(
     script: str | None = None,
     linked_figures: list[Any] | None = None,
     downstream: list[str] | None = None,
+    igv: dict[str, Any] | bool | None = None,
+    html_path: str | None = None,
     compress: str | bool = "auto",
     compress_threshold: int = DEFAULT_COMPRESS_THRESHOLD,
 ) -> dict[str, Any]:
@@ -1091,6 +1141,14 @@ def extract_figure_scene(
         "panels": panels,
         "colorbars": colorbars,
     }
+    if _IGV_BRIDGE is not None:
+        igv_payload = _IGV_BRIDGE.build_igv_payload(
+            igv,
+            html_path=html_path,
+            has_genomic_columns=_detect_genomic_columns(panels),
+        )
+        if igv_payload is not None:
+            scene["igv"] = igv_payload
     return scene
 
 
@@ -1570,6 +1628,7 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     width: 300px; max-width: 82vw; box-shadow: -6px 0 24px rgba(15, 23, 42, 0.22);
   }
 }
+__IGV_CSS__
 </style>
 </head>
 <body>
@@ -1622,6 +1681,7 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
         <canvas id="plot-canvas"></canvas>
         <div class="panel-overlays" id="panel-overlays"></div>
       </div>
+__IGV_HTML__
     </section>
 
     <aside class="inspector" id="inspector" aria-label="Point inspector">
@@ -1657,6 +1717,7 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
           <div id="brush-body" style="font-size:12px;color:var(--text-muted)"></div>
           <div class="action-row">
             <button class="btn" id="btn-csv-brush" style="font-size:11px">Download Brushed CSV</button>
+            <button class="btn" id="btn-bed-brush" style="font-size:11px;display:none">Export Brushed BED</button>
           </div>
         </div>
 
@@ -1671,6 +1732,8 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
           <div class="action-row">
             <button class="btn" id="btn-copy-pins" style="font-size:11px">Copy TSV</button>
             <button class="btn" id="btn-csv-pins" style="font-size:11px">Download Pinned CSV</button>
+            <button class="btn primary" id="btn-igv-cmp-pins" style="font-size:11px;display:none">Compare 2 in IGV</button>
+            <button class="btn" id="btn-bed-pins" style="font-size:11px;display:none">Export BED</button>
           </div>
         </div>
 
@@ -1755,6 +1818,7 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     }
     const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
     if (spec.dtype === "f32") return new Float32Array(buf);
+    if (spec.dtype === "i32") return new Int32Array(buf);
     if (spec.dtype === "u8") return new Uint8Array(buf);
     if (spec.dtype === "u16") return new Uint16Array(buf);
     if (spec.dtype === "u32") return new Uint32Array(buf);
@@ -1797,6 +1861,7 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     if (!Number.isFinite(v)) return "NaN";
     const av = Math.abs(v);
     if (av === 0) return "0";
+    if (Number.isInteger(v) && av < 1e11) return av >= 1e5 ? v.toLocaleString() : String(v);
     if (av >= 1e5 || (av > 0 && av < 1e-3)) return v.toExponential(3);
     if (Number.isInteger(v)) return String(v);
     return Number(v.toPrecision(5)).toString();
@@ -2063,6 +2128,8 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     buildLegend();
     buildProvenance();
     buildLineage();
+    if (typeof wireIgvEvents === "function") wireIgvEvents();
+    if (typeof initIgvBridge === "function") await initIgvBridge();
     resizeCanvas();
     statPointsEl.textContent = `${SCENE.total_points.toLocaleString()} pts`;
     statRenderEl.textContent = SCENE.total_points > SCENE.lod_threshold ? "LOD 60fps Canvas" : "Full Canvas";
@@ -3362,21 +3429,28 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
       rows.push([k, fmtNum(v)]);
     }
     const isPinned = state.pins.some(x => x.panelIdx === sel.panelIdx && x.layerIdx === sel.layerIdx && x.pointIdx === sel.pointIdx);
+    const igvLoc = (typeof extractLocusFromItem === "function") ? extractLocusFromItem(sel) : null;
     selContentEl.innerHTML = `
       <table class="kv-table">
         ${rows.map(([k, v]) => `<tr><th>${escapeHtml(k)}</th><td>${escapeHtml(v)}</td></tr>`).join("")}
       </table>
       <div class="action-row">
+        ${igvLoc ? `<button class="btn primary" id="btn-igv-sel" style="font-size:11px">Inspect IGV</button>` : ""}
         <button class="btn" id="btn-pin-sel" style="font-size:11px">${isPinned ? "Unpin" : "Pin to Compare"}</button>
         <button class="btn" id="btn-copy-sel" style="font-size:11px">Copy TSV</button>
       </div>
     `;
+    const igvSelBtn = document.getElementById("btn-igv-sel");
+    if (igvSelBtn) igvSelBtn.addEventListener("click", () => openIgvForItem(sel, true));
     document.getElementById("btn-pin-sel").addEventListener("click", () => togglePin(sel));
     document.getElementById("btn-copy-sel").addEventListener("click", () => {
       const hdr = rows.map(r => r[0]).join("\t");
       const vals = rows.map(r => r[1]).join("\t");
       navigator.clipboard?.writeText(hdr + "\n" + vals).then(() => showToast("Copied row as TSV"));
     });
+    if (igvLoc && typeof igvState !== "undefined" && igvState.open && igvState.mode !== "cmp") {
+      openIgvForItem(sel, false);
+    }
   }
 
   function togglePin(item) {
@@ -3434,6 +3508,14 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
         requestRender();
       });
     });
+    const cmpBtn = document.getElementById("btn-igv-cmp-pins");
+    const bedBtn = document.getElementById("btn-bed-pins");
+    if (typeof extractLocusFromItem === "function") {
+      const nLoc = state.pins.map(extractLocusFromItem).filter(Boolean).length;
+      if (cmpBtn) cmpBtn.style.display = nLoc >= 2 ? "" : "none";
+      if (bedBtn) bedBtn.style.display = nLoc >= 1 ? "" : "none";
+      if (typeof updateIgvChrome === "function" && typeof igvState !== "undefined" && igvState.open) updateIgvChrome();
+    }
   }
 
   // ---- Zoom & Pan with Shared-Axis Sync + LOD Settle ----------------------
@@ -3572,6 +3654,8 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     cnt.textContent = state.brushedPoints.length.toLocaleString();
     const p = state.panels[state.brushBoxData.panelIdx];
     body.innerHTML = `Selected <b>${state.brushedPoints.length.toLocaleString()}</b> points in <b>Panel ${escapeHtml(p.letter)}</b> (${state.linkedTokens.length} linked entit${state.linkedTokens.length === 1 ? "y" : "ies"} highlighted across panels).`;
+    const bedBrushBtn = document.getElementById("btn-bed-brush");
+    if (bedBrushBtn) bedBrushBtn.style.display = (typeof igvState !== "undefined" && igvState.enabled) ? "" : "none";
   }
 
   function exportBrushedCsv() {
@@ -3919,6 +4003,24 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     requestRender();
   });
   document.getElementById("btn-csv-brush").addEventListener("click", exportBrushedCsv);
+  const bedBrushBtnEl = document.getElementById("btn-bed-brush");
+  if (bedBrushBtnEl) bedBrushBtnEl.addEventListener("click", () => {
+    if (typeof exportBedForItems !== "function" || state.brushedPoints.length === 0) return;
+    const items = state.brushedPoints.slice(0, 5000).map(bp => {
+      const l = state.panels[bp.panelIdx].layers[bp.layerIdx];
+      const fields = {};
+      if (l.meta) for (const k of Object.keys(l.meta)) fields[k] = getMetaVal(l.meta, k, bp.pointIdx);
+      const label = (l.label_col && l.meta) ? String(getMetaVal(l.meta, l.label_col, bp.pointIdx)) : `${l.label} #${bp.pointIdx + 1}`;
+      return { label, fields };
+    });
+    exportBedForItems(items, `${SCENE.stem}_brushed_${(SCENE.igv && SCENE.igv.genome) || "loci"}.bed`);
+  });
+  const igvCmpPinsEl = document.getElementById("btn-igv-cmp-pins");
+  if (igvCmpPinsEl) igvCmpPinsEl.addEventListener("click", () => { if (typeof openIgvComparePinned === "function") openIgvComparePinned(); });
+  const bedPinsEl = document.getElementById("btn-bed-pins");
+  if (bedPinsEl) bedPinsEl.addEventListener("click", () => {
+    if (typeof exportBedForItems === "function") exportBedForItems(state.pins, `${SCENE.stem}_pinned_${(SCENE.igv && SCENE.igv.genome) || "loci"}.bed`);
+  });
   document.getElementById("btn-zoom-in").addEventListener("click", () => zoomPanel(state.activePanelIdx, 0.72, null, null));
   document.getElementById("btn-zoom-out").addEventListener("click", () => zoomPanel(state.activePanelIdx, 1.38, null, null));
   document.getElementById("btn-reset").addEventListener("click", resetAll);
@@ -3933,6 +4035,9 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     state.theme = state.theme === "light" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", state.theme);
     requestRender();
+    if (typeof igvState !== "undefined" && igvState.open && typeof loadActiveIgvLocus === "function") {
+      loadActiveIgvLocus(false);
+    }
   });
   const sidebarBtn = document.getElementById("btn-sidebar");
   sidebarBtn.addEventListener("click", () => {
@@ -3961,7 +4066,9 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     else if (e.key === "b" || e.key === "B") setMode(state.mode === "box" ? "pan" : "box");
     else if (e.key === "f" || e.key === "F") setMode(state.mode === "brush" ? "pan" : "brush");
     else if (e.key === "Escape") {
-      if (state.maximizedPanelIdx !== null) { state.maximizedPanelIdx = null; computePanelRects(); requestRender(); }
+      if (typeof igvState !== "undefined" && igvState.open && typeof closeIgvDrawer === "function") {
+        closeIgvDrawer();
+      } else if (state.maximizedPanelIdx !== null) { state.maximizedPanelIdx = null; computePanelRects(); requestRender(); }
       else if (state.selected || state.pins.length || state.linkedMatches.length || state.brushedPoints.length) {
         state.selected = null;
         state.pins = [];
@@ -4011,7 +4118,15 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
       brushedPoints: state.brushedPoints.length,
       xlim: state.panels[0]?.xlim,
       ylim: state.panels[0]?.ylim,
+      igvEnabled: typeof igvState !== "undefined" ? igvState.enabled : false,
+      igvOpen: typeof igvState !== "undefined" ? igvState.open : false,
+      igvMode: typeof igvState !== "undefined" ? igvState.mode : null,
+      igvServerLive: typeof igvState !== "undefined" ? igvState.serverLive : false,
+      igvLocus: typeof igvState !== "undefined" && igvState.activeLocus ? `${igvState.activeLocus.chr}:${igvState.activeLocus.start}-${igvState.activeLocus.end}` : null,
     }),
+    openIgvForSelected: () => (typeof openIgvForItem === "function" && state.selected) ? openIgvForItem(state.selected, true) : false,
+    openIgvComparePinned: () => (typeof openIgvComparePinned === "function") ? (openIgvComparePinned(), true) : false,
+    closeIgvDrawer: () => (typeof closeIgvDrawer === "function") ? closeIgvDrawer() : false,
     zoomIn: () => zoomPanel(state.activePanelIdx, 0.5, null, null),
     resetAll,
     runSearch,
@@ -4030,6 +4145,8 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     },
   };
 
+__IGV_JS__
+
   initScene().catch(err => {
     console.error(err);
     selContentEl.innerHTML = `<span style="color:#d55e00">Error loading figure: ${escapeHtml(err.message)}</span>`;
@@ -4046,10 +4163,17 @@ def render_scene_html(scene: dict[str, Any]) -> str:
     title_esc = _html.escape(str(scene.get("title") or scene.get("stem") or "Scientific Figure"))
     # Escape </script> defensively so user metadata cannot break the embedded JSON tag
     scene_json = json.dumps(scene, separators=(",", ":"), ensure_ascii=False).replace("</", "<\\/")
+    has_igv = bool(scene.get("igv") and scene["igv"].get("enabled") and _IGV_BRIDGE is not None)
+    igv_css = _IGV_BRIDGE.IGV_DRAWER_CSS if has_igv else ""
+    igv_html = _IGV_BRIDGE.IGV_DRAWER_HTML if has_igv else ""
+    igv_js = _IGV_BRIDGE.IGV_DRAWER_JS if has_igv else ""
     return (
         _HTML_TEMPLATE
         .replace("__TITLE_ESC__", title_esc)
         .replace("__SCENE_JSON__", scene_json)
+        .replace("__IGV_CSS__", igv_css)
+        .replace("__IGV_HTML__", igv_html)
+        .replace("__IGV_JS__", igv_js)
     )
 
 
@@ -4068,6 +4192,7 @@ def export_interactive_html(
     script: str | None = None,
     linked_figures: list[Any] | None = None,
     downstream: list[str] | None = None,
+    igv: dict[str, Any] | bool | None = None,
     compress: str | bool = "auto",
 ) -> str:
     """Export a Matplotlib Figure directly to a standalone interactive HTML file."""
@@ -4086,6 +4211,8 @@ def export_interactive_html(
         script=script,
         linked_figures=linked_figures,
         downstream=downstream,
+        igv=igv,
+        html_path=html_path,
         compress=compress,
     )
     html_text = render_scene_html(scene)
@@ -4140,9 +4267,25 @@ def _cli() -> int:
     ap = argparse.ArgumentParser(description="Compile a lab-figure-interactive scene JSON into standalone HTML.")
     ap.add_argument("--scene-json", required=True, help="Input scene JSON file")
     ap.add_argument("--out", required=True, help="Output .html path")
+    ap.add_argument("--igv-genome", help="Enable IGV bridge for this genome (e.g. mm39, hg38)")
+    ap.add_argument("--igv-manifest", help="Optional IGV gallery TSV/JSONL manifest or igver PNG directory")
+    ap.add_argument("--igv-server", help="Optional live igv_locus_server URL (default http://127.0.0.1:8765)")
     args = ap.parse_args()
     with open(args.scene_json, "r", encoding="utf-8") as fh:
         scene = json.load(fh)
+    if _IGV_BRIDGE is not None and "igv" not in scene:
+        has_gen = _detect_genomic_columns(scene.get("panels", []))
+        if args.igv_genome or args.igv_manifest or args.igv_server or has_gen:
+            spec = {}
+            if args.igv_genome:
+                spec["genome"] = args.igv_genome
+            if args.igv_manifest:
+                spec["manifest"] = args.igv_manifest
+            if args.igv_server:
+                spec["server_url"] = args.igv_server
+            igv_p = _IGV_BRIDGE.build_igv_payload(spec or None, html_path=args.out, has_genomic_columns=has_gen or bool(spec))
+            if igv_p is not None:
+                scene["igv"] = igv_p
     html_text = render_scene_html(scene)
     parent = os.path.dirname(os.path.abspath(args.out))
     if parent:

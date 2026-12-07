@@ -235,6 +235,56 @@ save_figure_4fmt(p, "volcano_all_contrasts", outdir = "results/<run>/figures",
                  width = 7.2, height = 5.0, data = df)
 ```
 
+## Instant Click-a-Dot IGV Bridge (4 Tiers)
+
+Any scatter, volcano, MA, bar, or heatmap figure whose point metadata carries
+genomic coordinates (`chr`/`chrom` + `start` + `end`, or a `locus`/`window`
+string such as `IAPEz-int.1.chr11:105919071-105924386.-`) **automatically**
+gains a docked, resizable **IGV Locus Inspector** inside its interactive HTML
+(zero bytes added to non-genomic figures).
+
+Pass `igv={...}` to `save_figure()` (or `save_figure_4fmt()` in R) to wire
+pre-rendered snapshots, embedded offline mini-tracks, linked `igv-reports`
+HTMLs, and/or the live `<20 ms` HPC locus server:
+
+```python
+save_figure(
+    fig, "volcano_te", outdir="results/<run>/figures",
+    data=df, link_key=["locus", "subfamily"],
+    igv={
+        "genome": "mm39",
+        "flank": 2000,
+        "manifest": "igv_gallery/master_gallery_manifest.tsv",  # 0 ms PNGs + 2/6-rep toggle
+        "reports": {"LTR/ERVK": "../../igv_reports/mm39_ervk_igv_report.html"},
+        "embedded_tracks": mini_tracks,  # optional offline Canvas tracks for top hits
+        "server_url": "http://127.0.0.1:8765",  # live <20 ms streaming via SSH tunnel
+    },
+)
+```
+
+Start the zero-dependency live locus server on `iris` (runs in `<20 ms/locus`
+using thread-local warm `pysam` handles, single-pass difference-array coverage,
+Sashimi splice junctions, MAPQ=0 opacity, ONT 5mC/5hmC base mods, and pre-gzipped
+LRU cache):
+
+```bash
+# On iris (compute or interactive session):
+python3 science-skills/lab-figure-format/igv_locus_server.py \
+  --genome mm39 \
+  --bam "DMSO=/path/to/ctrl.bam" --bam "Treatment=/path/to/trt.bam" \
+  --bed "TEs=/path/to/retroem.bed.gz" --bed "Genes=/path/to/gencode.bed.gz" \
+  --port 8765
+
+# On your Mac (one tunnel covers every interactive HTML you open):
+ssh -N -L 8765:127.0.0.1:8765 iris
+```
+
+Capabilities built into every genomic interactive HTML:
+- **Click any dot** → click **Inspect IGV** (once open, clicking subsequent dots flips the IGV drawer live in `<20 ms`).
+- **Shift+Click 2 dots** → **Compare 2 in IGV** opens both loci side-by-side with a synchronized coverage Y-axis.
+- **Hover any read** inside the Canvas IGV track to inspect read name, coordinates, strand, MAPQ, exon blocks, and 5mC/5hmC calls.
+- **Always-on offline actions**: **Desktop IGV** (`localhost:60151/goto`), **UCSC**, **igv.js Report**, **Copy Locus / igver**, and **Export BED** (selected, pinned, or brushed dots).
+
 ## Dense scatter plots
 
 Call `rasterize_dense(ax)` before saving any plot with thousands of points

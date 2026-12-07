@@ -19,10 +19,14 @@ def _load_sibling_module(filename, mod_name):
 
 _ihtml = _load_sibling_module("interactive_html.py", "_lab_figure_interactive_html")
 _atlas = _load_sibling_module("figure_atlas.py", "_lab_figure_atlas")
+_igvb = _load_sibling_module("igv_bridge.py", "_lab_figure_igv_bridge")
 attach_point_data = _ihtml.attach_point_data
 export_interactive_html = _ihtml.export_interactive_html
 verify_interactive_html = _ihtml.verify_interactive_html
 build_figure_atlas = _atlas.build_figure_atlas
+build_igv_payload = _igvb.build_igv_payload
+load_igv_gallery_manifest = _igvb.load_igv_gallery_manifest
+extract_embedded_mini_tracks = _igvb.extract_embedded_mini_tracks
 
 
 def house_style(font=None, family="sans-serif", sizes=None, verbose=True):
@@ -91,7 +95,8 @@ def save_figure(fig, stem, outdir="figures", formats=("png", "pdf", "svg", "html
                 svg_text="none", dpi=300, verbose=True, *,
                 data=None, title=None, subtitle=None, notes=None,
                 metadata=None, link_key=None, upstream=None, script=None,
-                linked_figures=None, downstream=None, html_compress="auto"):
+                linked_figures=None, downstream=None, igv=None,
+                html_compress="auto"):
     """Write `fig` to <outdir>/<fmt>/<stem>.<fmt> for each format.
 
     png  : raster, for slides and quick viewing
@@ -141,6 +146,7 @@ def save_figure(fig, stem, outdir="figures", formats=("png", "pdf", "svg", "html
                 script=script,
                 linked_figures=linked_figures,
                 downstream=downstream,
+                igv=igv,
                 compress=html_compress,
             )
         else:

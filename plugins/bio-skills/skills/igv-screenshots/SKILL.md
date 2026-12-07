@@ -1,211 +1,180 @@
 ---
 name: igv-screenshots
 description: |
-  This skill generates IGV screenshots using igver for genomic visualization.
+  This skill generates static publication-quality IGV screenshots (PNG/SVG/PDF)
+  using igver 1.3.1 for small-to-medium locus sets (1-30 regions).
   Use when user asks to "take IGV screenshot", "IGV snapshot", "visualize BAM
   in IGV", "igver screenshot", "show me the reads at", "screenshot genomic
   region", "visualize methylation in IGV", "IGV plot of BAM", "generate IGV
-  images", "look at this region in IGV", "screenshot structural variant",
-  "haplotype visualization in IGV", or any mention of IGV/igver with BAM files.
-  Handles Singularity/Docker execution, chromosome naming mismatches,
-  methylation coloring (ONT/PacBio), and batch generation for large region sets.
-version: 1.0.0
+  images", "screenshot structural variant", or "haplotype visualization in IGV".
+  DO NOT use for clickable/offline igv.js HTML reports (use igv-reports),
+  large 50-5,000 locus SLURM galleries (use igv-batch-gallery), or instant
+  click-a-dot IGV inside scatter/volcano plots (use lab-figure-format IGV bridge).
+version: 2.0.0
 author: Samuel Ahuno
 ---
 
-# IGV Screenshots with igver
+# IGV Screenshots with igver (1.3.1+)
 
-Generate publication-quality IGV screenshots programmatically from BAM files across genomic regions using [igver](https://github.com/sahuno/igver).
+Generate verified, publication-quality static IGV screenshots (`png`, `svg`, `pdf`) programmatically from BAM/bigWig/BED/VCF files using [igver](https://github.com/sahuno/igver).
+
+## Which IGV Tool Should You Use? (No Overlap)
+
+| Need | Use this skill / engine | Why |
+|---|---|---|
+| **1–30 static publication PNG / SVG / PDF screenshots** | **This skill (`igv-screenshots` / `igver 1.3.1`)** | Verified locus check, isolated `$TMPDIR` IGV home, SVG/PDF export, `-j` parallel JVMs |
+| **50–5,000+ static PNGs on SLURM / offline gallery** | `igv-batch-gallery` (`igv_batch_turbo.py`) | **2.56× faster** Multi-Locus Mini-BAM engine + resumable gallery manifest |
+| **1–50 clickable, zoomable, single-file offline `igv.js` HTML** | `igv-reports` (`github.com/sahuno/igv-reports-skill`) | Self-contained emailable HTML with embedded BAM slices + cohort verifiers |
+| **Click any dot on a 50,000-locus volcano/scatter plot → instant IGV** | `lab-figure-format` (`igv_bridge.py` + `igv_locus_server.py`) | **~9–20 ms/click** live Canvas IGV tracks over SSH tunnel + 0 ms pre-rendered PNG loupe |
 
 ## Required Information
 
-Gather from user before generating:
-
-1. **Input files** (required):
-   - BAM file path(s), or a `.txt` file with one path per line
-   - Each BAM must have a `.bai` index
-
-2. **Regions** (required):
-   - BED file (`.bed` — BED3 or BED6), region text file (`.txt`), or inline `chr:start-end`
-   - Region text file format: one region per line, `chr1:start-end<TAB>UID-label` (the label names the snapshot)
-
-3. **Genome** (default: `hg19`):
-   - Common: `hg38`, `hg19`, `mm10`, `mm39`
-   - Aliases supported: `GRCh38` -> `hg38`, `GRCm38` -> `mm10`, etc.
-   - See `references/genome-aliases.md`
-
-4. **Visualization type** (ask user):
-   - Standard alignment view (default)
-   - DNA methylation coloring (ONT/PacBio — needs `colorBy BASE_MODIFICATION`)
-   - Haplotype coloring (needs `colorBy TAG HP` + `group TAG HP`)
-   - Custom IGV preferences
-
-5. **Output directory** — follow naming convention: `IGV_{genome}_{description}`
-   - Examples: `IGV_hg38_L1HS_methylation`, `IGV_mm10_structural_variants`, `IGV_hg38_tumor_normal_comparison`
+1. **Input files**: BAM/bigWig/VCF/BED path(s), or a `.txt` track list (one path per line). Each BAM must have a `.bai` index.
+2. **Regions**: BED file (with `#` header), region `.txt` (`chr1:start-end<TAB>UID`), or inline `chr:start-end`.
+3. **Genome**: `hg38`, `hg19`, `mm10`, `mm39`, `hs1` (aliases in `references/genome-aliases.md`).
+4. **Visualization type**:
+   - Standard alignment (`squish`, `-p 200`, `--dpi 300`)
+   - ONT/PacBio methylation (**safe default**: `collapse`, `-p 300`, `--dpi 300`, `--color-by BASE_MODIFICATION`, 2 representative BAMs — **never** combine `expand` + `-p 1000` + `--dpi 600` on large ONT BAMs; see `references/gotchas.md`)
+   - Per-CpG methylation across all replicates (use modkit bigWigs + `-c` with `setDataRange 0,100`)
+   - Haplotagged reads (`group TAG HP` + `colorBy TAG HP`)
+5. **Output directory**: `IGV_{genome}_{description}` (e.g., `IGV_mm39_ERVK_methylation`).
 
 ## Pre-flight Checks
 
-Before generating the script, ALWAYS verify:
-
-### 1. Chromosome Naming Convention
 ```bash
-# Check BAM chromosome names
+# 1. Confirm BAM vs BED chromosome naming (chr1 vs 1)
 samtools view -H sample.bam | grep @SQ | head -3
-# Look for: SN:chr1 (UCSC) vs SN:1 (Ensembl/NCBI)
-```
-
-```bash
-# Check BED chromosome names
 head -3 regions.bed
-```
 
-**If they don't match**, add a preprocessing step:
-```bash
-# Add 'chr' prefix to BED
-awk 'BEGIN{OFS="\t"} { if ($1 !~ /^chr/) $1 = "chr" $1; print }' regions.bed > regions_chrPrefix.bed
+# 2. Confirm BAM index exists
+ls -lh sample.bam.bai
 
-# Remove 'chr' prefix from BED
-sed 's/^chr//' regions.bed > regions_noChr.bed
-```
-
-### 2. BAM Index Exists
-```bash
-ls sample.bam.bai  # or sample.bai
-```
-
-### 3. Region Count
-```bash
+# 3. Check region count (>50 regions -> switch to igv-batch-gallery!)
 wc -l regions.bed
-# If >500 regions: warn user it will take a while, suggest screen/tmux/SLURM
 ```
 
-## Script Template
+## Script Templates (igver 1.3.1+ & Local Lab SIF)
+
+On MSKCC HPC, prefer the local SIF `/data1/greenbab/software/images/igver_latest.sif` (points to `igver_1.3.1_igv2.19.8.sif`) over `docker://sahuno/igver:latest` to avoid pull latency.
 
 ### Standard Screenshot
+
 ```bash
 #!/bin/bash
 set -euo pipefail
 
 BAM="<BAM_PATH>"
 REGIONS="<REGIONS_PATH>"
-OUTDIR="<OUTPUT_DIR>"  # Convention: IGV_{genome}_{description}
-GENOME="<GENOME>"  # hg38, hg19, mm10, etc.
-IGVER_IMAGE="docker://sahuno/igver:latest"
+OUTDIR="IGV_<GENOME>_<DESCRIPTION>"
+GENOME="<GENOME>"  # hg38, hg19, mm10, mm39
+IGVER_SIF="/data1/greenbab/software/images/igver_latest.sif"
 
 mkdir -p "${OUTDIR}"
 
-singularity exec \
-    --bind <BIND_PATHS> \
-    "${IGVER_IMAGE}" \
+apptainer exec \
+    --bind /data1/greenbab \
+    "${IGVER_SIF}" \
     igver \
         --input "${BAM}" \
         --regions "${REGIONS}" \
         --output "${OUTDIR}" \
         --genome "${GENOME}" \
-        --dpi 600 \
+        --dpi 300 \
         --overlap-display squish \
         --max-panel-height 200 \
+        --jobs 2 \
+        --stall-timeout 300 \
         --no-singularity \
         --format png
 ```
 
-### Methylation Screenshot (ONT/PacBio)
+### ONT / PacBio Methylation Screenshot (Gotcha-Safe Settings)
+
+> **Critical (`references/gotchas.md`):** On ~100 GB ONT modBaseCalls BAMs, `expand` + `-p 1000` + `--dpi 600` hangs IGV for 45+ minutes. Use 2 representative BAMs with `collapse`, `-p 300`, `--dpi 300`, and `--color-by BASE_MODIFICATION` (8 regions finish in ~30 s). For comparing all replicates, render modkit bigWigs with `setDataRange 0,100`.
+
 ```bash
 #!/bin/bash
 set -euo pipefail
 
-BAM="<BAM_PATH>"  # Must contain MM/ML tags from dorado/guppy
+CTRL_BAM="<CTRL_ONT_BAM>"
+TRT_BAM="<TRT_ONT_BAM>"
 REGIONS="<REGIONS_PATH>"
-OUTDIR="<OUTPUT_DIR>"  # Convention: IGV_{genome}_{description}
-GENOME="hg38"
-IGVER_IMAGE="docker://sahuno/igver:latest"
+OUTDIR="IGV_hg38_methylation"
+IGVER_SIF="/data1/greenbab/software/images/igver_latest.sif"
 
-# Create methylation config
-IGV_CONFIG="${OUTDIR}/igv_methylation_prefs.txt"
 mkdir -p "${OUTDIR}"
-echo "colorBy BASE_MODIFICATION" > "${IGV_CONFIG}"
 
-singularity exec \
-    --bind <BIND_PATHS> \
-    "${IGVER_IMAGE}" \
+apptainer exec \
+    --bind /data1/greenbab \
+    "${IGVER_SIF}" \
     igver \
-        --input "${BAM}" \
+        --input "${CTRL_BAM}" "${TRT_BAM}" \
         --regions "${REGIONS}" \
         --output "${OUTDIR}" \
-        --genome "${GENOME}" \
-        --dpi 600 \
-        --overlap-display expand \
-        --max-panel-height 1000 \
+        --genome hg38 \
+        --color-by BASE_MODIFICATION \
+        --overlap-display collapse \
+        --max-panel-height 300 \
+        --dpi 300 \
+        --jobs 2 \
+        --stall-timeout 300 \
         --no-singularity \
-        --format png \
-        --igv-config "${IGV_CONFIG}"
+        --format png
 ```
 
 **Methylation colors**: Red = methylated CpG (5mC), Blue = unmethylated CpG.
 
-### Haplotype Screenshot
+### Methylation BigWig Comparison (All Replicates, Shared Y-Axis)
+
 ```bash
-# Create haplotype config
-cat > "${OUTDIR}/igv_haplotype_prefs.txt" << 'EOF'
+echo "setDataRange 0,100" > "${OUTDIR}/igv_bw_range.txt"
+# Pass: --igv-config "${OUTDIR}/igv_bw_range.txt" --dpi 300
+```
+
+### Haplotype Screenshot
+
+```bash
+cat > "${OUTDIR}/igv_haplotype_cmds.txt" << 'EOF'
 group TAG HP
 colorBy TAG HP
 sort READNAME
 EOF
-
-# Then pass: --igv-config "${OUTDIR}/igv_haplotype_prefs.txt"
+# Pass: --igv-config "${OUTDIR}/igv_haplotype_cmds.txt"
 ```
 
-## CLI Options
+## CLI Options (`igver 1.3.1+`)
 
 | Flag | Description | Default |
-|------|-------------|---------|
-| `-i`, `--input` | BAM/BEDPE/VCF/bigWig file(s), or `.txt` with paths | *required* |
-| `-r`, `--regions` | Regions: `chr1:100-200`, `.txt` file, or `.bed` file | *required* |
+|---|---|---|
+| `-i`, `--input` | BAM/BEDPE/VCF/bigWig file(s), or `.txt` track list | *required* |
+| `-r`, `--regions` | `chr1:100-200`, `.txt`, or `.bed` | *required* |
 | `-o`, `--output` | Output directory | `/tmp` |
 | `-g`, `--genome` | Reference genome (aliases supported) | `hg19` |
-| `--dpi` | DPI resolution | `300` |
+| `--color-by` | IGV `colorBy` enum (`BASE_MODIFICATION`, `FIRST_OF_PAIR_STRAND`, `'TAG HP'`, …) | *none* |
+| `--methylation` / `--meth` | Alias for `--color-by BASE_MODIFICATION` (does NOT change display/panel/dpi) | *off* |
+| `-d`, `--overlap-display` | `squish`, `collapse`, or `expand` (applied to BAM tracks only since 1.2.3) | `squish` |
 | `-p`, `--max-panel-height` | Max pixel height per track panel | `200` |
-| `-d`, `--overlap-display` | `expand`, `collapse`, or `squish` | `squish` |
-| `-c`, `--igv-config` | IGV batch commands file (injected before each snapshot) | *none* |
+| `--dpi` | Output DPI | `300` |
+| `-c`, `--igv-config` | Raw IGV batch commands file (injected before each snapshot) | *none* |
+| `--igv-prefs` | Extra `KEY=VALUE` IGV preferences file (run uses fresh `$TMPDIR` IGV dir) | *none* |
+| `-j`, `--jobs` | Parallel IGV JVM workers (budget ~4–8 GB RAM per JVM) | `1` |
+| `--stall-timeout` | Kill hung headless IGV dialog after N sec and retry missing regions | `600` |
 | `-f`, `--format` | `png`, `svg`, or `pdf` | `png` |
-| `--no-singularity` | **Required** when running inside a container | `false` |
-| `--singularity-image` | Container image path | `docker://sahuno/igver:latest` |
-| `--singularity-args` | Extra Singularity args (bind mounts) | `-B /home` |
+| `--no-singularity` | Mandatory inside Apptainer/Singularity | `false` |
 
 ## Recommended Settings by Data Type
 
-| Data Type | `-d` | `-p` | `--dpi` | `--igv-config` |
-|-----------|------|------|---------|-----------------|
-| Short-read WGS/WES | `squish` | `200` | `300` | *none* |
-| Long-read ONT/PacBio | `expand` | `1000` | `600` | *none* |
-| ONT methylation | `expand` | `1000` | `600` | `colorBy BASE_MODIFICATION` |
-| Haplotagged reads | `squish` | `500` | `600` | `group TAG HP` + `colorBy TAG HP` |
-| Structural variants | `squish` | `200` | `300` | *none* |
-
-## Bind Mount Rules
-
-All directories containing input files, output, and config must be bind-mounted:
-```bash
---bind <site bind_mounts.default from $SITE_CONFIG/paths.yaml>,/home
-```
-
-igver auto-binds BAM directories and output, but additional paths (BED files, igv-config) may need explicit mounting.
-
-## Troubleshooting
-
-| Problem | Solution |
-|---------|----------|
-| Empty screenshots | Chromosome names don't match — check chr prefix |
-| "Region not found" | Wrong genome build or chr naming convention |
-| Nested container error | Add `--no-singularity` flag |
-| OOM on large region sets | Use `load_figures=False` (CLI does this automatically since v1.1) |
-| Missing BAM index | Create with `samtools index sample.bam` |
-| Slow on many regions | Run via SLURM or `screen`/`tmux` |
+| Data Type | `-d` | `-p` | `--dpi` | Extra flags |
+|---|---|---|---|---|
+| Short-read WGS/WES/RNA | `squish` | `200` | `300` | `--color-by FIRST_OF_PAIR_STRAND` (stranded RNA) |
+| Long-read ONT per-read 5mC (≤2 BAMs) | `collapse` | `300` | `300` | `--color-by BASE_MODIFICATION` |
+| ONT methylation bigWigs (all reps) | `squish` | `200` | `300` | `-c` with `setDataRange 0,100` |
+| Haplotagged reads | `squish` | `400` | `300` | `-c` with `group TAG HP` + `colorBy TAG HP` |
+| >50 loci / full cohort | — | — | — | **Switch to `igv-batch-gallery` (`igv_batch_turbo.py`)** |
 
 ## Resources
 
-- **Genome aliases:** See `references/genome-aliases.md`
-- **IGV batch commands:** See `references/igv-batch-commands.md`
-- **Examples:** See `examples/`
-- **igver source:** `tools.igver_src` in `$SITE_CONFIG/paths.yaml`
-- **igver GitHub:** https://github.com/sahuno/igver
+- **Known failure modes (read before ONT / HPC runs):** `references/gotchas.md`
+- **Genome aliases:** `references/genome-aliases.md`
+- **IGV batch commands:** `references/igv-batch-commands.md`
+- **igver source:** `tools.igver_src` in `$SITE_CONFIG/paths.yaml` (https://github.com/sahuno/igver)

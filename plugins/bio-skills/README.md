@@ -26,7 +26,8 @@ they were measured on.
 | `analysis-gotchas` | Silent-failure modes: DSS, parallel R, small-n CV, `fread`, Clair3, Severus |
 | `chimeric-read-validation` | Validating SV / viral-integration calls from split reads |
 | `cohort-overview` | Cohort-wide sample × feature overview heatmaps (analysis figures — the plate re-renders them) |
-| `igv-screenshots` | Batch IGV/igver screenshots, including methylation coloring |
+| `igv-screenshots` | Static IGV/igver 1.3.1 screenshots (1–30 loci, gotcha-safe ONT methylation) |
+| `igv-batch-gallery` | Turbo Multi-Locus Mini-BAM SLURM IGV rendering (50–5,000+ loci) + volcano manifest bridge |
 | `journal-club` | Paper ingest → quiz → critique → slides → write-up |
 | `simplified-technical-english` | Rewriting SOPs, protocols and READMEs into ASD-STE100 controlled English for readers whose first language is not English; includes a compliance checker |
 
