@@ -3,9 +3,9 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Push official-plugins-gaps and open the PR; then update bio-skills to 1.4.0 on the Mac and iris
+next_action: Commit the databases.yaml checksum/path fixes in llm_configs; consider a path-only exemption in the bio-guardrails cross-species hook
 blockers: none
-updated: 2026-10-31
+updated: 2026-12-08
 shared_copy: none
 ---
 
@@ -33,6 +33,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-09-03 · `cleanupPeriodDays` set to 36500 · because Claude Code transcripts were silently expiring after 30 days on the built-in default · by Samuel
 
 ## Log
+
+### 2026-12-08 18:15 · Claude Sonnet 5.5 · Audited reference registry; deprecated db_config.yaml; sha256 checksums filled in
+- **Done:** Compared `databases.yaml` with the old `/data1/greenbab/database/db_config.yaml` and the dotfiles project (no conflict there). Checked all 32 listed paths: 28 exist, 4 missing (GRCh37 gtf wrong folder; mm39 and T2T chrom.sizes absent; T2T tandem_rep already commented out). Prepended a DEPRECATED header to `db_config.yaml` pointing at `databases.yaml` (contents kept; backup at the session scratchpad, YAML still parses). First checksum job 17828955 wrote nothing (output went to node-local /tmp); 17829681 stuck pending on cpushort and was cancelled; 17829726 on componc_cpu finished in 1m18s. The five local fasta sha256 values are now in `databases.yaml` (YAML parses). Remote S3 entries left empty. Later: GRCh37 gtf path fixed to gencode_annotations/GRCh37_p13/...; created /data1/greenbab/database/mm39/mm39.sorted.standard.chrom.sizes (22 standard chroms chr1-19,X,Y,M, sorted like mm10) and /data1/greenbab/database/T2T_CHM13v2_plusY/chm13v2.0.chrom.sizes (25 contigs; identical to existing chm13v2.genome.sizes) with samtools-1.20 faidx; a fresh index matched the existing .fai for both. databases.yaml already pointed at those names. Only remaining missing path is the commented-out T2T tandem_rep.
+- **Key paths:** /data1/greenbab/database/db_config.yaml; plugins/hpc-site/profiles/sites/mskcc-greenbaum/databases.yaml (unchanged so far); logs/ref_sha256.sbatch; logs/ref_fastas.tsv; logs/ref_checksums.tsv
+- **Commands that worked:** sbatch logs/ref_sha256.sbatch (partition componc_cpu)
+- **Known issues / blockers:** cpushort was unusable for the sbatch (nodes down/drained/reserved); use componc_cpu. Remote S3 entries keep empty checksums (not hashable locally).
+- **Exact next steps:** 1. Commit databases.yaml, PROGRESS.md and logs/ref_* in llm_configs. 2. Optionally remove the duplicate chm13v2.genome.sizes (not done). 3. bio-guardrails validate-reference-genome.sh blocked three commands that only named mouse and human paths together; consider a path-only exemption.
 
 ### 2026-10-31 19:46 · Claude Opus 5.5 · Did items 1-5 from the official-plugins comparison; installed hookify, security-guidance, pyright-lsp
 - **Done:** On branch official-plugins-gaps: (1) bio-guardrails on at user scope (0 tokens; hooks only fire on genomic files, data/raw, Snakefiles, genome names). (2) Shortened the 8 longest bio-skills descriptions (941-1,272 -> 390-521 chars); always-on cost ~5,522 -> ~3,848 tokens (claude --plugin-dir ./plugins/bio-skills plugin details bio-skills). Added 8 trigger evals in plugins/bio-skills/evals/; all 8 loaded the right skill (1 run each, $2.25); a wrong-name control scored 0. bio-skills 1.4.0. (3) MIT LICENSE, license field in all three plugin.json, README section. (4) gotcha_audit.py moved into plugins/bio-skills/scripts/ with --root; commands call ${CLAUDE_PLUGIN_ROOT}/scripts/; tested plugin-only (13 records), repo (--root ., 19), and a cache-layout copy. (5) CI manifests job now runs claude plugin validate (CLI pinned 2.1.316; works signed out; exits 1 on a broken manifest). Installed hookify, security-guidance, pyright-lsp (user scope) and pyright 1.1.414 via npm; env ENABLE_CODE_SECURITY_REVIEW=0 keeps only the free pattern warnings. Commit also carries the older uncommitted settings.json diff (diagram-design, effort levels) and the statusline commit.

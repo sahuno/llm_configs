@@ -1,0 +1,5 @@
+mm10	db16cb4633191754f1d9cc70e73d2a1f60d03fdf62bcf4902a31a4717a3d2de7	/data1/greenbab/database/mm10/mm10.fa
+mm39	34a1e72bb3edce582b3d5ab40fc6082039ac24fd40cf6472d73a69284c60a2b4	/data1/greenbab/database/mm39/mm39.fa
+hg38	93157a161863464c9435062fd67c173fdaf99cb8b32f1455018361387ffa5564	/data1/greenbab/database/hg38/v0/Homo_sapiens_assembly38.fasta
+t2t_CHM13v2_plusY	15a4ba1246f6021a89699bf5083da7f2bad3f79c86acd7bc1eb0ca3a13164e85	/data1/greenbab/database/T2T_CHM13v2_plusY/chm13v2.0.fa
+GRCh37	d3c668be4f4bde35867061b97a3736e340fd4c0fc36bc88353458bc6bccdee6f	/data1/greenbab/database/human_GRCh37/GRCh37-lite.fa
