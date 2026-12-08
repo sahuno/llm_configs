@@ -4241,6 +4241,38 @@ def verify_interactive_html(html_path: str) -> dict[str, Any]:
     has_canvas = "<canvas" in text
     has_reset = 'id="btn-reset"' in text
     has_spatial = "buildSpatialGrid" in text
+
+    # IGV portability & live-iris config audit
+    igv_cfg = scene.get("igv") if isinstance(scene.get("igv"), dict) else {}
+    igv_enabled = bool(igv_cfg.get("enabled"))
+    igv_config_path = str(igv_cfg.get("config_path") or "").strip()
+    igv_warnings: list[str] = []
+    igv_config_ok = True
+    if igv_enabled:
+        snap_count = int(igv_cfg.get("snapshot_count") or 0)
+        emb_count = int(igv_cfg.get("embedded_count") or 0)
+        if igv_config_path:
+            cp = os.path.expanduser(igv_config_path)
+            if not os.path.isfile(cp):
+                igv_config_ok = False
+                igv_warnings.append(f"IGV config_path not found on disk: {igv_config_path}")
+            elif cp.lower().endswith(".json"):
+                try:
+                    with open(cp, "r", encoding="utf-8") as cfh:
+                        cdata = json.load(cfh)
+                    if not cdata.get("bams"):
+                        igv_warnings.append(f"IGV config_path has 0 BAM tracks: {igv_config_path}")
+                    if snap_count > 0 and not cdata.get("gallery_dir"):
+                        igv_warnings.append(f"IGV config_path missing gallery_dir for downloaded Snapshot fallback: {igv_config_path}")
+                except Exception as exc:
+                    igv_config_ok = False
+                    igv_warnings.append(f"IGV config_path invalid JSON: {exc}")
+        elif snap_count > 0 and emb_count == 0:
+            igv_warnings.append(
+                "IGV figure has pre-rendered manifest snapshots but no config_path (igv_tracks*.json); "
+                "standalone downloads will fail to stream live iris tracks or remote gallery PNGs."
+            )
+
     ok = bool(
         not ext_refs
         and scene.get("schema") == "lab-figure-interactive/v1"
@@ -4248,6 +4280,7 @@ def verify_interactive_html(html_path: str) -> dict[str, Any]:
         and has_reset
         and has_spatial
         and len(scene.get("panels", [])) >= 1
+        and igv_config_ok
     )
     return {
         "ok": ok,
@@ -4258,6 +4291,9 @@ def verify_interactive_html(html_path: str) -> dict[str, Any]:
         "has_canvas": has_canvas,
         "has_reset": has_reset,
         "has_spatial_grid": has_spatial,
+        "igv_enabled": igv_enabled,
+        "igv_config_path": igv_config_path,
+        "igv_warnings": igv_warnings,
     }
 
 

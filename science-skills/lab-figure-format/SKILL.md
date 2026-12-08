@@ -257,11 +257,13 @@ save_figure(
         "manifest": "igv_gallery/master_gallery_manifest.tsv",  # 0 ms PNGs + 2/6-rep toggle
         "reports": {"LTR/ERVK": "../../igv_reports/mm39_ervk_igv_report.html"},
         "embedded_tracks": mini_tracks,  # optional offline Canvas tracks for top hits
-        "config_path": "/data1/greenbab/projects/.../igv_tracks.json",  # multi-project iris config
+        "config_path": "/data1/greenbab/projects/.../igv_tracks.json",  # multi-project iris config (MUST include bams + gallery_dir!)
         "server_url": "http://127.0.0.1:8765",  # local auto-wake proxy
     },
 )
 ```
+
+> **Downloaded-HTML Portability Guardrail (Mandatory):** Never ship an IGV-bridged interactive HTML (or embed one in a manuscript HTML) with `manifest` alone. Relative `../../igv_gallery/png/...` paths break the moment a user downloads the single `.html` file to `~/Downloads/`, and an iris worker without `config_path` has zero BAMs configured. Always write `igv_tracks.json` (containing `genome`, representative `bams`, `annotations`, **and** `"gallery_dir"`) beside `master_gallery_manifest.tsv` — `build_igv_payload()` auto-discovers `igv_tracks*.json` beside the manifest, streams both live `Tracks` and remote `/gallery/` Snapshot/6-Rep PNGs over iris, and `verify_interactive_html()` audits `igv_warnings` (failing on nonexistent `config_path`).
 
 **Automated HPC session & dynamic tunnel (agent-run — never ask the user to type SSH commands):**
 Because `iris` compute nodes and ports are dynamic, **the AI agent** writes `<run>/igv_tracks.json` (listing `genome`, `bams`, `annotations`) and runs one command before handing the user the interactive HTML:

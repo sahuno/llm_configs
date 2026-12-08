@@ -22,6 +22,7 @@ import csv
 import json
 import os
 import re
+import warnings
 import zlib
 from pathlib import Path
 from typing import Any
@@ -315,10 +316,59 @@ def build_igv_payload(
 
     snapshots: dict[str, dict[str, Any]] = {}
     manifest_arg = cfg.get("manifest")
+    manifest_dirs: list[Path] = []
     if manifest_arg:
         manifests = manifest_arg if isinstance(manifest_arg, (list, tuple)) else [manifest_arg]
         for mp in manifests:
+            mp_p = Path(mp).expanduser()
+            if mp_p.exists():
+                manifest_dirs.append(mp_p.resolve().parent if mp_p.is_file() else mp_p.resolve())
             snapshots.update(load_igv_gallery_manifest(mp, html_dir=html_dir))
+
+    # Auto-discover igv_tracks*.json beside manifest when config_path was omitted
+    config_path = str(cfg.get("config_path") or "").strip()
+    if not config_path and manifest_dirs:
+        for mdir in manifest_dirs:
+            exact = mdir / "igv_tracks.json"
+            if exact.is_file():
+                config_path = str(exact)
+                break
+            cands = sorted(mdir.glob("igv_tracks*.json"))
+            if cands:
+                config_path = str(cands[0])
+                break
+
+    # Build-time portability & config validation
+    if config_path:
+        cp = Path(config_path).expanduser()
+        if not cp.is_file():
+            warnings.warn(
+                f"IGV config_path does not exist: {config_path} — live iris tracks will fail to load.",
+                stacklevel=2,
+            )
+        else:
+            try:
+                cdata = json.loads(cp.read_text(encoding="utf-8")) if cp.suffix.lower() == ".json" else {}
+                if cp.suffix.lower() == ".json":
+                    if not cdata.get("bams"):
+                        warnings.warn(
+                            f"IGV config_path {config_path} defines 0 BAM tracks — live iris Tracks tab will be empty.",
+                            stacklevel=2,
+                        )
+                    if snapshots and not cdata.get("gallery_dir"):
+                        warnings.warn(
+                            f"IGV config_path {config_path} is missing 'gallery_dir' — Snapshot/6-Rep PNGs will break when HTML is downloaded standalone.",
+                            stacklevel=2,
+                        )
+            except Exception as exc:
+                warnings.warn(f"IGV config_path {config_path} failed to parse: {exc}", stacklevel=2)
+    elif snapshots and not (cfg.get("embedded_tracks") or {}):
+        warnings.warn(
+            "IGV bridge has relative manifest/snapshot PNGs but no 'config_path' (igv_tracks*.json) or embedded_tracks. "
+            "If this HTML is downloaded standalone (e.g. to ~/Downloads/), live iris tracks will be empty and relative Snapshot PNGs will break. "
+            "Emit igv_tracks.json (with bams + gallery_dir) beside the manifest or pass igv['config_path'].",
+            stacklevel=2,
+        )
 
     # Merge explicit snapshot mapping: {locus_or_uid: path_or_dict}
     for k, v in (cfg.get("snapshots") or {}).items():
@@ -347,8 +397,8 @@ def build_igv_payload(
         "genome": genome,
         "flank": flank,
         "server_url": server_url,
-        "config_path": str(cfg.get("config_path") or ""),
-        "auto_probe": bool(cfg.get("auto_probe", bool(cfg.get("server_url") or cfg.get("config_path")))),
+        "config_path": config_path,
+        "auto_probe": bool(cfg.get("auto_probe", bool(cfg.get("server_url") or config_path))),
         "desktop_port": desktop_port,
         "tracks_label": str(cfg.get("tracks_label") or ""),
         "ssh_hint": str(cfg.get("ssh_hint") or "python3 ~/projects/llm_configs/science-skills/lab-figure-format/igv_session.py up"),
@@ -1039,7 +1089,13 @@ IGV_DRAWER_JS = r"""
           igvStatusText.textContent = `Live IGV${nodeTag} (${nt || "multi"} tracks, ${dt} ms)`;
         }
         if (!silent) showToast(`Connected to IGV Locus Server (${dt} ms)`);
-        if (igvState.open && igvState.activeLocus) loadActiveIgvLocus(false);
+        if (igvState.open && igvState.activeLocus) {
+          if (igvState.mode === "png" || igvState.mode === "png6") {
+            igvState.mode = "tracks";
+            updateIgvChrome();
+          }
+          loadActiveIgvLocus(false);
+        }
         return true;
       }
     } catch (_) {
@@ -1228,7 +1284,13 @@ IGV_DRAWER_JS = r"""
 
     if ((igvState.mode === "png" || igvState.mode === "png6") && loc.snap) {
       if (seq !== igvState.loadSeq) return;
-      const src = (igvState.mode === "png6" && loc.snap.img_alt) ? loc.snap.img_alt : loc.snap.img;
+      const rawSrc = (igvState.mode === "png6" && loc.snap.img_alt) ? loc.snap.img_alt : loc.snap.img;
+      const galleryRel = String(rawSrc || "").replace(/^(?:\.\.\/)+[^/]+\//, "").replace(/^\/+/, "");
+      const serverSnapUrl = (igvState.serverLive && galleryRel)
+        ? `${igvState.serverUrl}/gallery/${galleryRel}${igvState.configPath ? `?config=${encodeURIComponent(igvState.configPath)}` : ""}`
+        : "";
+      const preferServer = Boolean(serverSnapUrl && window.location.protocol === "file:" && String(rawSrc || "").startsWith(".."));
+      const initialSrc = preferServer ? serverSnapUrl : rawSrc;
       igvBodyEl.innerHTML = `
         <div class="igv-pane">
           <div class="igv-pane-head">
@@ -1236,13 +1298,29 @@ IGV_DRAWER_JS = r"""
             <span>Click image to toggle 1.75× loupe zoom</span>
           </div>
           <div class="igv-img-wrap" id="igv-img-wrap">
-            <img loading="lazy" src="${escapeHtml(src)}" alt="IGV snapshot for ${escapeHtml(loc.label)}">
+            <img loading="lazy" id="igv-snap-img" src="${escapeHtml(initialSrc)}" alt="IGV snapshot for ${escapeHtml(loc.label)}">
           </div>
         </div>
       `;
+      const imgEl = document.getElementById("igv-snap-img");
+      if (imgEl) {
+        imgEl.addEventListener("error", () => {
+          if (imgEl.dataset.fbTried) return;
+          imgEl.dataset.fbTried = "1";
+          if (!preferServer && serverSnapUrl) {
+            imgEl.src = serverSnapUrl;
+          } else if (preferServer && rawSrc && imgEl.src !== rawSrc) {
+            imgEl.src = rawSrc;
+          } else if (igvState.serverLive) {
+            igvState.mode = "tracks";
+            updateIgvChrome();
+            loadActiveIgvLocus(false);
+          }
+        });
+      }
       const iw = document.getElementById("igv-img-wrap");
       if (iw) iw.addEventListener("click", () => iw.classList.toggle("zoomed"));
-      igvLatencyPill.textContent = "Pre-rendered PNG (0 ms)";
+      igvLatencyPill.textContent = preferServer ? "Live Gallery PNG" : "Pre-rendered PNG (0 ms)";
       return;
     }
 

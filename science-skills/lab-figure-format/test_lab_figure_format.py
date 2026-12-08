@@ -557,3 +557,57 @@ def test_igv_multi_project_router_and_auth_token(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_igv_autodiscover_config_and_portability_checks(tmp_path):
+    """Auto-discover igv_tracks.json beside manifest, emit /gallery/ fallback, and flag missing/broken config_path."""
+    from pathlib import Path
+    gal = tmp_path / "igv_gallery"
+    (gal / "png").mkdir(parents=True)
+    (gal / "png" / "loc1.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
+    manifest = gal / "master_gallery_manifest.tsv"
+    manifest.write_text(
+        "locus\tchr\tstart\tend\timg_rel\n"
+        "L1.1.chr1:1000-2000.+\tchr1\t1000\t2000\tpng/loc1.png\n",
+        encoding="utf-8",
+    )
+
+    df = pd.DataFrame({"x": [1.5], "y": [3.2], "locus": ["L1.1.chr1:1000-2000.+"], "chr": ["chr1"], "start": [1000], "end": [2000]})
+    fig, ax = plt.subplots(figsize=(4, 3))
+    sc = ax.scatter(df["x"], df["y"])
+    _MOD.attach_point_data(sc, df, label_col="locus")
+
+    # 1. Without igv_tracks.json -> verify_interactive_html surfaces portability warning
+    out_no_cfg = tmp_path / "figs_no_cfg"
+    paths1 = _MOD.save_figure(fig, "no_cfg", outdir=str(out_no_cfg), formats=("html",), igv={"genome": "mm39", "manifest": str(manifest)})
+    chk1 = _MOD.verify_interactive_html(paths1[0])
+    assert chk1["ok"] is True
+    assert chk1["igv_enabled"] is True
+    assert chk1["igv_config_path"] == ""
+    assert any("no config_path" in w for w in chk1["igv_warnings"])
+
+    # 2. Drop igv_tracks.json beside manifest -> auto-discovered, 0 warnings, /gallery/ fallback + live auto-switch present
+    cfg_p = gal / "igv_tracks.json"
+    cfg_p.write_text(json.dumps({
+        "genome": "mm39",
+        "gallery_dir": str(gal),
+        "bams": [{"name": "CTRL", "path": str(tmp_path / "dummy.bam")}],
+        "annotations": [],
+    }), encoding="utf-8")
+    out_auto = tmp_path / "figs_auto"
+    paths2 = _MOD.save_figure(fig, "auto_cfg", outdir=str(out_auto), formats=("html",), igv={"genome": "mm39", "manifest": str(manifest)})
+    chk2 = _MOD.verify_interactive_html(paths2[0])
+    assert chk2["ok"] is True
+    assert chk2["igv_config_path"] == str(cfg_p)
+    assert chk2["igv_warnings"] == []
+    html_txt = Path(paths2[0]).read_text(encoding="utf-8")
+    assert "/gallery/${galleryRel}" in html_txt
+    assert 'igvState.mode = "tracks"' in html_txt
+
+    # 3. Explicit nonexistent config_path -> verify_interactive_html must FAIL
+    out_bad = tmp_path / "figs_bad"
+    paths3 = _MOD.save_figure(fig, "bad_cfg", outdir=str(out_bad), formats=("html",), igv={"genome": "mm39", "config_path": str(tmp_path / "missing.json")})
+    chk3 = _MOD.verify_interactive_html(paths3[0])
+    assert chk3["ok"] is False
+    assert any("not found" in w for w in chk3["igv_warnings"])
+    plt.close(fig)
