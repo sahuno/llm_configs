@@ -91,3 +91,29 @@ for path in sys.argv[1:]:
     break
 ' "$@" 2>/dev/null
 }
+
+# json_require_input <json-text> <hook-name>
+# Fail-closed guard for BLOCKING PreToolUse hooks. Returns 0 when the input is
+# empty (nothing to check) or parses as a JSON object; otherwise prints why and
+# returns 1 so the caller can `|| exit 2`. Tests that the document PARSES, not
+# that a particular field is present. BIO_GUARDRAILS_FAIL_OPEN=1 is the escape
+# hatch for a machine whose JSON backend is broken.
+json_require_input() {
+  local json="$1" hook="${2:-bio-guardrails}" ok=1
+  [ -z "$json" ] && return 0
+  if [ "$_JSON_BACKEND" = "jq" ]; then
+    printf '%s' "$json" | jq -e 'type == "object"' >/dev/null 2>&1 && ok=0
+    if [ "$ok" -ne 0 ] && [ -z "${JSON_BACKEND:-}" ] && command -v python3 >/dev/null 2>&1; then
+      printf '%s' "$json" | python3 -c 'import json,sys; sys.exit(0 if isinstance(json.load(sys.stdin), dict) else 1)' 2>/dev/null && ok=0
+    fi
+  elif [ "$_JSON_BACKEND" = "python3" ]; then
+    printf '%s' "$json" | python3 -c 'import json,sys; sys.exit(0 if isinstance(json.load(sys.stdin), dict) else 1)' 2>/dev/null && ok=0
+  fi
+  [ "$ok" -eq 0 ] && return 0
+  if [ "${BIO_GUARDRAILS_FAIL_OPEN:-}" = "1" ]; then
+    echo "bio-guardrails: $hook could not parse the hook input; BIO_GUARDRAILS_FAIL_OPEN=1, passing it through UNCHECKED." >&2
+    return 0
+  fi
+  echo "BLOCKED: $hook could not parse the hook input, so this call cannot be checked. Check that jq or python3 works (JSON_BACKEND forces one); set BIO_GUARDRAILS_FAIL_OPEN=1 in the environment to pass unchecked." >&2
+  return 1
+}

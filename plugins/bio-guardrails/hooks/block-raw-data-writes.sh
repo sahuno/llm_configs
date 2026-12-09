@@ -10,6 +10,7 @@
 json_backend_check || exit 0
 
 INPUT=$(cat)
+json_require_input "$INPUT" block-raw-data-writes || exit 2
 FILE_PATH=$(json_get "$INPUT" tool_input.file_path)
 
 if [ -z "$FILE_PATH" ]; then

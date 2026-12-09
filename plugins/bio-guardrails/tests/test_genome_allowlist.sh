@@ -131,6 +131,16 @@ check 2 "unparseable input is blocked, not passed"  'this is not json'
 check 2 "truncated JSON is blocked, not passed"     '{"tool_name":"Bash","tool_input":{"command":"samtools merge a.mm10.bam b.hg38.bam"'
 check 0 "empty input still exits 0"                 ''
 
+echo "=== DOCUMENTED LIMIT: a build name not followed by / _ . is not detected ==="
+# extract_builds needs a delimiter on both sides. A second opinion replayed 12,587
+# real commands: widening this added 4 matches, all false positives (inspection
+# commands and heredocs), and caught no real cross-build operation. The lab's
+# {sample}.{build}.{desc}.{ext} and .../{build}/ conventions always leave a
+# delimiter, so they are covered. If someone widens the regex, these two flip
+# on purpose: update them together with a corpus check.
+check 0 "bare dir names, no trailing slash (known limit)"  "$(bash_cmd 'find db/mm10 db/hg38 -name x')"
+check 0 "build as a bare token before a space (known limit)" "$(bash_cmd 'samtools merge o.bam a.mm10 b.hg38')"
+
 echo "=== UNCHANGED: single build / same-species conversions still behave ==="
 check 0 "single build, normal command"              "$(bash_cmd 'samtools sort a.hg38.bam')"
 check 2 "same-species mix, no conversion marker"    "$(bash_cmd 'samtools merge o.bam s.hg38.bam s.hg19.bam')"

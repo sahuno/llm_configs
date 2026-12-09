@@ -15,10 +15,7 @@ TOOL_NAME=$(json_get "$INPUT" tool_name)
 # Fail closed when the input is present but unparseable. An empty tool_name here
 # used to mean every later field was empty too, so each check took its
 # `[ -z "$X" ] && exit 0` early-out and the command passed unchecked.
-if [ -n "$INPUT" ] && [ -z "$TOOL_NAME" ]; then
-  echo "BLOCKED: validate-reference-genome could not parse the hook input, so the command cannot be checked for genome mixing. If this keeps happening, check that jq or python3 works (JSON_BACKEND forces one)." >&2
-  exit 2
-fi
+json_require_input "$INPUT" validate-reference-genome || exit 2
 
 # --- Helper: extract genome build indicators from a string ---
 extract_builds() {

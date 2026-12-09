@@ -11,6 +11,7 @@
 json_backend_check || exit 0
 
 INPUT=$(cat)
+json_require_input "$INPUT" enforce-genome-tag || exit 2
 TOOL_NAME=$(json_get "$INPUT" tool_name)
 
 # Recognized genome build tags (case-insensitive matching)

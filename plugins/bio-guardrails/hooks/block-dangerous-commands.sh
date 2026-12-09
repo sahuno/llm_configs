@@ -10,6 +10,7 @@
 json_backend_check || exit 0
 
 INPUT=$(cat)
+json_require_input "$INPUT" block-dangerous-commands || exit 2
 COMMAND=$(json_get "$INPUT" tool_input.command)
 
 if [ -z "$COMMAND" ]; then
