@@ -47,6 +47,12 @@ reference_genomes:
                     gtf: /data1/greenbab/database/gencode_annotations/mm39/gencode.vM37.annotation.gtf.gz
                     sizes: /data1/greenbab/database/mm39/mm39.sorted.standard.chrom.sizes
                     CpGIslands: /data1/greenbab/database/CpGIslands/mm39/mm39_CpG_Islands_UCSC.bed
+                    # UCSC rmsk table dump, NOT the mm10-style repMaskerBed layout: 17 columns, '#bin' header,
+                    # chrom in column 6 (genoName), start/end in 7/8, strand 10, repName 11, repClass 12,
+                    # repFamily 13. Uncompressed, no tabix index, sort order not verified, 62 distinct contigs incl. non-standard.
+                    # RepeatMasker library version not recorded; do not assume it matches mm10 (rmsk405 20140131).
+                    repMaskerUCSC: /data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.bed
+                    repMaskerUCSC_sha256: "b015f2bd0453255383ff64c889395ad707ad86e0f7eb8a0cd77ca7c86e59dbce"  # computed 2026-12-08
             hg38:
                     version: "GENCODE v47 / RepeatMasker RepLibrary 20140131 / GATK assembly38"
                     checksum: "93157a161863464c9435062fd67c173fdaf99cb8b32f1455018361387ffa5564"  # sha256 of fasta, computed 2026-12-08

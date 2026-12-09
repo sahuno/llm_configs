@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: No queued work; optionally run `which jq python3` inside the sclaude container to confirm the no-backend case cannot occur there
+next_action: Commit and push the mm39 repMaskerUCSC entry in databases.yaml; optionally sort, bgzip and tabix-index the mm39 UCSC rmsk file
 blockers: none
 updated: 2026-12-08
 shared_copy: none
@@ -34,6 +34,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-09-03 · `cleanupPeriodDays` set to 36500 · because Claude Code transcripts were silently expiring after 30 days on the built-in default · by Samuel
 
 ## Log
+
+### 2026-12-08 21:10 · Claude Sonnet 5.5 · Added the existing mm39 RepeatMasker file to databases.yaml (uncommitted)
+- **Done:** A project flagged that mm39 has no RepeatMasker entry. databases.yaml indeed had none, but /data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.bed exists (465 MB, 5,320,772 lines, created 2025-08-15). Added `repMaskerUCSC` and `repMaskerUCSC_sha256` (b015f2bd...59dbce, computed 2026-12-08) under mm39 with a comment on the layout. Deliberately NOT stored under `repMaskerBed`: it is the raw UCSC rmsk table dump (17 columns, `#bin` header, chrom in column 6, start/end 7/8, strand 10, repName 11, repClass 12, repFamily 13), not the mm10-style layout.
+- **Key paths:** plugins/hpc-site/profiles/sites/mskcc-greenbaum/databases.yaml; /data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.bed
+- **Commands that worked:** sha256sum on the file (2 s); python3 -c yaml.safe_load check that the new path exists
+- **Known issues / blockers:** Not checked: sort order, RepeatMasker library version behind the UCSC table (not recorded; do not assume it matches mm10 rmsk405 20140131), and the sibling ucsc/hg38, ucsc/mm10, ucsc/t2t folders (not opened). 62 distinct contigs including non-standard. No tabix index.
+- **Exact next steps:** 1. Commit and push the databases.yaml change. 2. Optional: sort, bgzip and tabix-index the mm39 file into a derived path (do not modify the original). 3. Optional: check the other ucsc/ folders for registry gaps.
 
 ### 2026-12-08 20:40 · Claude Sonnet 5.5 · Decided the no-backend case: keep warn-and-pass (no code change)
 - **Done:** Recorded the decision under Decisions. No hook or test changed; tests/test_fail_closed.sh already pins warn-and-pass (exit 0 plus a JSON_BACKEND warning) for the four blocking hooks.
