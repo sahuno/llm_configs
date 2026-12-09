@@ -3,9 +3,9 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: No queued work; the UCSC mm10 rmsk program/library stays unconfirmed (UCSC track page is silent)
+next_action: Samuel: go/no on open unknown 7 (three pushes to sync Mac, iris, denkyem)
 blockers: none
-updated: 2026-12-08
+updated: 2026-12-09
 shared_copy: none
 ---
 
@@ -26,14 +26,86 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 | # | Question | Owner | Decide by | Status |
 |---|---|---|---|---|
 | 1 | bio-skills is off at user scope to save ~3,200 tokens per session, and on in only 9 projects (not Epigen_MEKi verificationOfAgentsRun). Turn it on in more biology folders, or move the few skills actually used to personal scope? See the 2026-10-08 entry. | Samuel | 2026-10-15 | decided 2026-10-08: keep it off at user scope; turn it on only in the Epigen verificationOfAgentsRun folder (bio-skills + hpc-site, no guardrails). Biology compute runs on iris, where all three are on. |
-| 2 | Reword the gates, review and wrapup descriptions? In clean trigger tests they loaded in 0 of 2 runs, gates included (the 1 of 2 hit on "are we done? double check" was verify-run). "harshly critique" now routes to code-review and, in biology folders, bio-skills:review. | Samuel | 2026-10-29 | open (decide-by moved from 2026-10-15 on 2026-10-22; no new trigger-test data yet) |
+| 2 | Reword the gates, review and wrapup descriptions? In clean trigger tests they loaded in 0 of 2 runs, gates included (the 1 of 2 hit on "are we done? double check" was verify-run). "harshly critique" now routes to code-review and, in biology folders, bio-skills:review. | Samuel | 2026-10-29 | **decided 2026-11-24: no change to the wording.** No new trigger tests since October, and "harshly critique" already routes to code-review. Reopen only if a skill is seen failing to load on a real request. |
+| 3 | independent-study plugin: install at user scope (~709 tokens added to every session) or only in chosen project folders? | Samuel | 2026-11-21 | **decided 2026-11-14: only in chosen folders.** Installed at user scope and switched off there (enabledPlugins false in claude/settings.json); switched on only in ~/projects/personal/independent-study |
+| 4 | sahuno/llm_configs is public. Is it fine for learn-samuel (names Samuel's research topics; the list is in the private dotfiles, claude/private-notes/llm_configs-ledger.md) to be public once pushed? | Samuel | 2026-11-21 | **decided 2026-11-14: no.** learn-samuel and the dd/sw/mm commands are in .gitignore; only startup-climb is on GitHub |
+| 5 | Bring iris up to date with the Mac? (a) push the 3 unsaved dotfile edits + disliked-designs.md to GitHub main; (b) on iris move the Antigravity PATH line into ~/.bashrc.local, then pull the 12 newer dotfile commits and chezmoi apply; (c) update bio-skills on iris 1.2.0 → 1.4.0; (d) push iris's one unsaved llm_configs commit c06f027 (Blackwell GPU note) to main. Agent recommends all four, in that order. See the 2026-12-03 entry. | Samuel | 2026-12-10 | **decided 2026-12-03: go on all four; done the same day.** (d) sent as 99fc28d without two stray files |
+| 6 | Send the new unified skill sync in private dotfiles (4 iris Gemini skills, AGENTS.mac.md, GEMINI.iris.md, skills-manifest.json, skills-sync CLI, and 30 symlink templates) to GitHub main, then back up and replace the 4 loose Gemini skill folders and GEMINI.md on iris with synced links? Also adopt the 3 untracked Mac skills (deslop, colorfigures, painted-explainer) into private dotfiles? Agent recommends go on both, starting with dotfiles push + iris sync. | Samuel | 2026-12-13 | **decided 2026-12-06: go on both [user said]; done the same day.** Sent as 54c043c on sahuno/dotfiles; Mac and iris both at 54c043c with 0 doctor failures. |
+| 7 | Finish syncing Mac, iris and denkyem: (a) push dotfiles (2 iris skills wired everywhere + Mac's text-message voice rule); (b) bump bio-guardrails and hpc-site to 1.2.1 so the 12-08 hook fixes actually install; (c) push the merged ledger with private topic names reworded. Agent recommends all three, in that order. See the 2026-12-09 entry. | Samuel | 2026-12-12 | open |
 
 ## Decisions
 
-- 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 - 2026-09-03 · `cleanupPeriodDays` set to 36500 · because Claude Code transcripts were silently expiring after 30 days on the built-in default · by Samuel
+- 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-09 17:37 · Claude (Opus 5.5) · Synced iris's llm_configs and dotfiles work onto the Mac; three pushes wait on Samuel
+- **Done:** iris checked first: llm_configs and dotfiles both level with GitHub, no loose skills (all links into the dotfiles checkout). Mac llm_configs pulled 14 commits (d592a53..843a662). Mac PROGRESS.md merged by hand: Mac's 87 entries + iris's 13 = 100, 0 duplicate headings, 0 conflict markers; 2026-12-08 decision line kept; Mac open-unknowns rows 2-6 kept. Mac dotfiles pulled 3 commits (to 857752e). bio-first-principles and manuscript-release-ops (made on iris, linked there by hand) added to claude/skills-manifest.json and wired for Claude/Gemini/Codex; manuscript-release-ops script path changed from /home/ahunos/.gemini/... to $HOME/.local/share/chezmoi/...; local commit 8ae63ac on dotfiles main (not pushed). Only the 6 new skill links were applied with chezmoi; a full apply was NOT run. denkyem: ssh timed out (off network).
+- **Key paths:** PROGRESS.md; ~/.local/share/chezmoi/claude/skills-manifest.json; ~/.local/share/chezmoi/claude/skills/manuscript-release-ops/SKILL.md; ~/.local/share/chezmoi/dot_{claude,codex,gemini/config}/skills/symlink_{bio-first-principles,manuscript-release-ops}.tmpl
+- **Commands that worked:** git stash push -- PROGRESS.md && git pull --ff-only && git stash pop; skills-sync wire; skills-sync wire --check (45 templates match); skills-sync doctor (17 skills, 0 failures); chezmoi apply <the 6 link paths only>
+- **Known issues / blockers:** 1) Installed bio-guardrails and hpc-site plugins are stale on BOTH machines (Mac: 8 and 4 files differ from the repo; iris: 10 and 5), because iris's 12-08 hook fixes kept version 1.2.0, so plugin update offers nothing. 2) Mac claude/settings.json has uncommitted machine-written edits (Corgi hooks, an autoMode block naming RepeatAfterMe); repo is public; left unsent. 3) Full chezmoi apply on the Mac would strip the Antigravity PATH line from .bash_profile/.bashrc/.zshrc and run 10-iris-and-ledger.sh; not run. 4) iris /data1/greenbab/users/ahunos/apps/dotfiles is an old clone of sahuno/dotfiles with a different history (ahead 763, behind 55); must never be pushed. 5) iris has uncommitted PROGRESS.md entries (12-09 verification + SLURM records) not in this file. 6) Open unknown row 4 and one older log entry named Samuel's research topics; the list is in the private dotfiles, claude/private-notes/llm_configs-ledger.md; repo is public, so they were reworded before upload.
+- **Exact next steps:** Waiting on Samuel (open unknown 7): (a) push dotfiles main 8ae63ac + the Mac's unsaved CLAUDE.md text-message line and claude/writing-voice-portable.md, then chezmoi update on iris; (b) bump bio-guardrails and hpc-site to 1.2.1, push main, claude plugin update on Mac and iris; (c) fold iris's unsaved ledger entries into this file, reword the private-topic names, commit and push, then reset+pull PROGRESS.md on iris. denkyem: chezmoi update + llm_configs pull when it is back on the network.
+
+### 2026-12-09 · Claude Sonnet 5.5 · Overnight verification (second, independent pass)
+- **Done:** Re-checked the six jobs from sacct, logs and output files; read-only. Agrees with the earlier entry below. 17828955 FAIL (exit 0 in 0 s, no `logs/ref_sha256_17828955.log`; redone by 17829726). 17829681 FAIL (CANCELLED, never ran, no node). 17829726 PASS (`logs/ref_checksums.tsv` 5 rows, log = DONE). 17856790 PASS (5,320,771 rows in = out, 61 contigs, .tbi 509,317 B, sha256 a0e71745... matches the file on disk, 0 error hits). 17858172 PASS (4,636,653 records in = out, 25 contigs, QC passed, sha256 ef0295a7... matches the file on disk, 0 error hits). 17859104 PASS (hg38 and mm10 logs end DONE; 4 TSVs, 22/4981/22/18415 lines; 0 error hits).
+- **Key paths:** logs/ref_checksums.tsv; logs/index_mm39_rmsk_17856790.log; logs/build_t2t_rmsk_17858172.out; logs/compare_repeat_sources_17859104.out; results/20261208_repeat_source_comparison/
+- **Commands that worked:** sacct -j <ids> -X; sha256sum of the .sorted.bed.gz files; grep -i -c -E "error|traceback|killed|oom|no such file" per log. Check one genome per Bash command (the genome hook blocks mixed species).
+- **Known issues / blockers:** None new. No job wrote to ~/slurm_logs; logs are under logs/. The two FAILs are superseded attempts, so next_action is unchanged.
+- **Exact next steps:** unchanged.
+
+### 2026-12-09 · Claude Sonnet 5.5 · Overnight verification
+- **Done:** Read-only check of six jobs finished 2026-12-08. Verdicts:
+  - 17828955 ref_sha256: FAIL (known, superseded). Exit 0 in 0 s, but no `logs/ref_sha256_17828955.log` exists and the 2026-12-08 18:15 entry says its output went to node-local /tmp; 17829726 redid the work.
+  - 17829681 ref_sha256: FAIL (cancelled on purpose, superseded). State CANCELLED, never started (no node), no log or output; ledger says it sat pending on cpushort.
+  - 17829726 ref_sha256: PASS. `logs/ref_sha256_17829726.log` = "DONE"; `logs/ref_checksums.tsv` has 5 rows and all 5 sha256 values appear once in databases.yaml.
+  - 17856790 index_mm39_rmsk: PASS. Re-checked: sorted.bed.gz sha256 a0e71745...c2da matches log and databases.yaml; 5,320,771 data rows = rows in; 61 contigs via tabix; .tbi 509,317 bytes; log ends with DONE.
+  - 17858172 build_t2t_rmsk: PASS. Re-checked: sha256 ef0295a7...3b90 matches log and databases.yaml; 4,636,653 data rows = records in; 25 contigs = .fai; `#chrom` header present; log ends with DONE, 0 QC failures.
+  - 17859104 cmp_repeat_src: PASS. The hg38 and mm10 logs both end `DONE ... completed successfully`; 4 TSVs present (class_counts 22 lines each; name_count_differences 4,981 and 18,415 lines); no Error/Traceback/Killed/oom hits. Numbers in the earlier ledger entry were not recomputed.
+- **Key paths:** logs/ref_checksums.tsv; logs/ref_sha256_17829726.log; logs/index_mm39_rmsk_17856790.log; logs/build_t2t_rmsk_17858172.out; logs/compare_repeat_sources_17859104.out; results/20261208_repeat_source_comparison/; /data1/greenbab/database/RepeatMaskerDB/ucsc/
+- **Commands that worked:** sha256sum; zcat F | grep -vc '^#'; tabix -l F (htslib-1.20 at /data1/greenbab/users/ahunos/apps/htslib-1.20/bin); grep -i -E "error|traceback|killed|oom|no such file" on each log. The genome hook blocks one command that names two builds, so check one genome per command.
+- **Known issues / blockers:** None of these jobs logged under ~/slurm_logs (they log into logs/). The two FAILs are earlier failed attempts already explained in the 2026-12-08 18:15 entry; no action needed. Nothing was modified, submitted or deleted apart from this entry.
+- **Exact next steps:** unchanged (no queued work; the UCSC mm10 rmsk program/library stays unconfirmed).
+
+### 2026-12-09 05:30 · SLURM job 17859104 (cmp_repeat_src) · cmp_repeat_src: COMPLETED in 00:04:02 on isca042
+- **Done:** SLURM job 17859104 `cmp_repeat_src` ran on partition componc_cpu, node(s) isca042, 1 CPU(s), requested memory 24000M, peak memory 13162084K; time limit 02:00:00, elapsed 00:04:02 (2026-12-08T20:59:27 -> 2026-12-08T21:03:29). Working directory: /data1/greenbab/users/ahunos/apps/llm_configs.
+- **Key paths:** no log files found under ~/slurm_logs or /data1/greenbab/users/ahunos/apps/llm_configs
+- **Commands that worked:** sacct -j 17859104 -X -o JobID,JobName%24,Partition,State,ExitCode,Elapsed,MaxRSS,NodeList
+  iris logs 17859104   # from the laptop: print this job's .out and .err
+- **Known issues / blockers:** none
+- **Exact next steps:** none (automatic record)
+
+### 2026-12-09 05:30 · SLURM job 17858172 (build_t2t_rmsk) · build_t2t_rmsk: COMPLETED in 00:01:39 on isca012
+- **Done:** SLURM job 17858172 `build_t2t_rmsk` ran on partition componc_cpu, node(s) isca012, 1 CPU(s), requested memory 12000M, peak memory 3841844K; time limit 02:00:00, elapsed 00:01:39 (2026-12-08T20:54:14 -> 2026-12-08T20:55:53). Working directory: /data1/greenbab/users/ahunos/apps/llm_configs.
+- **Key paths:** no log files found under ~/slurm_logs or /data1/greenbab/users/ahunos/apps/llm_configs
+- **Commands that worked:** sacct -j 17858172 -X -o JobID,JobName%24,Partition,State,ExitCode,Elapsed,MaxRSS,NodeList
+  iris logs 17858172   # from the laptop: print this job's .out and .err
+- **Known issues / blockers:** none
+- **Exact next steps:** none (automatic record)
+
+### 2026-12-09 05:30 · SLURM job 17829726 (ref_sha256) · ref_sha256: COMPLETED in 00:01:18 on isca035
+- **Done:** SLURM job 17829726 `ref_sha256` ran on partition componc_cpu, node(s) isca035, 1 CPU(s), requested memory 2000M, peak memory 2047248K; time limit 01:00:00, elapsed 00:01:18 (2026-12-08T18:16:41 -> 2026-12-08T18:17:59). Working directory: /data1/greenbab/users/ahunos/apps/llm_configs.
+- **Key paths:** no log files found under ~/slurm_logs or /data1/greenbab/users/ahunos/apps/llm_configs
+- **Commands that worked:** sacct -j 17829726 -X -o JobID,JobName%24,Partition,State,ExitCode,Elapsed,MaxRSS,NodeList
+  iris logs 17829726   # from the laptop: print this job's .out and .err
+- **Known issues / blockers:** none
+- **Exact next steps:** none (automatic record)
+
+### 2026-12-09 05:30 · SLURM job 17829681 (ref_sha256) · ref_sha256: CANCELLED in 00:00:00 on None assigned
+- **Done:** SLURM job 17829681 `ref_sha256` ran on partition cpushort, node(s) None assigned, 0 CPU(s), requested memory 2000M, peak memory not recorded; time limit 01:00:00, elapsed 00:00:00 (None -> 2026-12-08T18:16:23). Working directory: /data1/greenbab/users/ahunos/apps/llm_configs.
+- **Key paths:** no log files found under ~/slurm_logs or /data1/greenbab/users/ahunos/apps/llm_configs
+- **Commands that worked:** sacct -j 17829681 -X -o JobID,JobName%24,Partition,State,ExitCode,Elapsed,MaxRSS,NodeList
+  iris logs 17829681   # from the laptop: print this job's .out and .err
+- **Known issues / blockers:** job 17829681 finished CANCELLED (exit code 0:0). No log file was found under ~/slurm_logs or the working directory.
+- **Exact next steps:** none (automatic record)
+
+### 2026-12-09 05:30 · SLURM job 17828955 (ref_sha256) · ref_sha256: COMPLETED in 00:00:00 on isca202
+- **Done:** SLURM job 17828955 `ref_sha256` ran on partition cpushort, node(s) isca202, 1 CPU(s), requested memory 2000M, peak memory 2292K; time limit 01:00:00, elapsed 00:00:00 (2026-12-08T18:15:07 -> 2026-12-08T18:15:07). Working directory: /data1/greenbab/users/ahunos/apps/llm_configs.
+- **Key paths:** no log files found under ~/slurm_logs or /data1/greenbab/users/ahunos/apps/llm_configs
+- **Commands that worked:** sacct -j 17828955 -X -o JobID,JobName%24,Partition,State,ExitCode,Elapsed,MaxRSS,NodeList
+  iris logs 17828955   # from the laptop: print this job's .out and .err
+- **Known issues / blockers:** none
+- **Exact next steps:** none (automatic record)
 
 ### 2026-12-08 22:30 · Claude Sonnet 5.5 · Closed the version gaps for mm10, mm39 and T2T UCSC repeat sets; committed and pushed
 - **Done:** Read the UCSC download READMEs and directory listings directly with curl (static hgdownload pages; the genome.ucsc.edu track pages sit behind a bot check, which I did not bypass, so those were read through the web-fetch agent). mm10: README verified verbatim (chromOut: RepeatMasker open-3-3-0 April 26 2011, library RELEASE 20110920, -s; .out/.align: '2012-02-06 version of RepeatMasker'); the earlier partly-summarized directory listing is now verified verbatim (rmsk.txt.gz 2021-04-09, 135M); a web search found no evidence of a 2021 mm10 rmsk rebuild, so mm10 stays 'open-3.3.0 / 20110920, unconfirmed'. mm39: README says mm39.fa.out.gz used RepeatMasker open-4-0-8 (dev build 1.332, Feb 01 2017), -s, Dfam_Consensus/RepBase RELEASE 20181026; track page silent ('last updated 2020-07-30'). T2T: hub description for t2tRepeatMasker on CHM13v2.0 says RepeatMasker April 01 2021 open-4.1.2-p1, RMBlast 2.10.0+, Dfam_3.3 plus T2T-derived entries submitted to Dfam 3.6 (April 2022); the standard hs1 UCSC repeat files (bigZips hs1.repeatMasker.version.txt) used dev build 1.332 with Dfam/RepBase 20181026, a different run. Replaced the 'not recorded' notes for mm39 and T2T in databases.yaml; hg38/mm10 notes were added in the previous entry. Committed and pushed databases.yaml + PROGRESS.md.
@@ -125,6 +197,419 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - **Commands that worked:** sbatch logs/ref_sha256.sbatch (partition componc_cpu)
 - **Known issues / blockers:** cpushort was unusable for the sbatch (nodes down/drained/reserved); use componc_cpu. Remote S3 entries keep empty checksums (not hashable locally).
 - **Exact next steps:** 1. Commit databases.yaml, PROGRESS.md and logs/ref_* in llm_configs. 2. Optionally remove the duplicate chm13v2.genome.sizes (not done). 3. bio-guardrails validate-reference-genome.sh blocked three commands that only named mouse and human paths together; consider a path-only exemption.
+
+### 2026-12-07 01:31 · Antigravity · Published IGV hand-pan, crosshair, guides, Lock Y, and Mark View upgrade to GitHub and synced iris + Claude Science
+- **Done:** Uploaded igv_bridge.py to GitHub main and synced iris and local Claude Science app.
+- **Key paths:** science-skills/lab-figure-format/igv_bridge.py
+- **Commands that worked:** git push origin main; iris sh git pull --ff-only
+- **Known issues / blockers:** None
+- **Exact next steps:** None
+
+### 2026-12-07 01:29 · Antigravity · Added IGV hand pan (X/Y read scroll), ruler drag-to-zoom, wheel zoom at cursor, live crosshair + depth readout, 2-guide bp tape, Lock Y, and persistent Mark View
+- **Done:** Upgraded igv_bridge.py with full interactive track navigation and annotation: grab-hand drag left/right (60fps preview + live re-fetch) and up/down (vertical read pileup scroll + scrollbar thumb), wheel zoom anchored at cursor (Shift+Wheel vertical scroll), top-ruler drag-to-zoom, live vertical crosshair with ruler coordinate pill + per-track coverage depth readout (e.g. 113x / 19x), Shift+Click persistent vertical guides with 2-guide bp measuring tape, Lock Y coverage axis toggle, no-MM/ML tag indicator, and ★ Mark View bookmarks (verdict + note, localStorage persistence, 1-click jump, Export Marks TSV). Verified 35/35 pytest and live Chrome QA against isca085.mskcc.org with 0 console errors.
+- **Key paths:** science-skills/lab-figure-format/igv_bridge.py
+- **Commands that worked:** pytest science-skills/ -q (35/35); live Chrome CDP test of hand drag (32,520,000 -> 32,523,479), crosshair depth, 2 guides (Δ 3,711 bp), Lock Y, and Mark View jump
+- **Known issues / blockers:** Changes in igv_bridge.py are local only; awaiting Samuel's go to upload to GitHub and sync iris + Claude Science
+- **Exact next steps:** Samuel: test the refreshed live_iris_bam_qa.html on screen and say go to upload igv_bridge.py to GitHub and sync iris
+
+### 2026-12-07 01:19 · Antigravity · Published prompt_playbook.md and SKILL.md links to GitHub, synced iris and local Claude Science
+- **Done:** Uploaded prompt_playbook.md and links in lab-figure-format/SKILL.md + igv-batch-gallery/SKILL.md to GitHub main; synced iris and local Claude Science app.
+- **Key paths:** science-skills/lab-figure-format/{prompt_playbook.md,SKILL.md}; plugins/bio-skills/skills/igv-batch-gallery/SKILL.md
+- **Commands that worked:** git push origin main; iris sh git pull --ff-only
+- **Known issues / blockers:** None
+- **Exact next steps:** None
+
+### 2026-12-07 01:17 · Antigravity · Created 10-category copy-paste Prompt Playbook (prompt_playbook.md) and linked in lab-figure-format + igv-batch-gallery SKILL.md
+- **Done:** Wrote science-skills/lab-figure-format/prompt_playbook.md with 26 copy-paste prompts across 10 genomics workflows (DE + live IGV, ONT 5mC methylation, SV/viral integrations, cross-panel brushing/atlas, offline collaborator packages, multi-project iris sessions, R ggplot2, staleness/blast-radius auditing, 6-point browser QA, and 4-engine triage-to-publication chains) and linked it from both lab-figure-format/SKILL.md and igv-batch-gallery/SKILL.md.
+- **Key paths:** science-skills/lab-figure-format/{prompt_playbook.md,SKILL.md}; plugins/bio-skills/skills/igv-batch-gallery/SKILL.md
+- **Commands that worked:** pytest science-skills/ -q (35/35); claude plugin validate plugins/bio-skills
+- **Known issues / blockers:** Saved locally; awaiting Samuel's go to upload to GitHub and sync iris + local Claude Science
+- **Exact next steps:** Samuel: say go to upload prompt_playbook.md and SKILL.md links to GitHub and sync iris + local Claude Science
+
+### 2026-12-07 00:55 · Antigravity · Published igv_bridge.py read-hover tooltip fix and synced iris + Claude Science
+- **Done:** Uploaded igv_bridge.py read-hover tooltip fix to GitHub main and synced iris and local Claude Science app.
+- **Key paths:** science-skills/lab-figure-format/igv_bridge.py
+- **Commands that worked:** git push origin main; iris sh git pull --ff-only
+- **Known issues / blockers:** None
+- **Exact next steps:** None
+
+### 2026-12-07 00:52 · Antigravity · Full 5-step live Chrome -> Mac proxy -> iris BAM walkthrough; fixed read-hover tooltip bugs
+- **Done:** Drove real headless Chrome across all 5 live iris interactions (isca085.mskcc.org, zero embedded tracks): Dot 1 open (143 ms server), Zoom+Pan 5 kb (37.8 ms server), real read hover tooltip, Dot 3 live flip (13.5 ms server / 104 ms RTT), and Compare 2 chr8 vs chr1 in Sage Horizon Dark (exact 890/445 2x HiDPI). Caught and fixed two real bugs on read hover in igv_bridge.py (missing positionTooltip helper and .classList.add('visible') vs style.display='block'); re-verified 0 console errors and 35/35 pytest.
+- **Key paths:** science-skills/lab-figure-format/igv_bridge.py
+- **Commands that worked:** pytest science-skills/ -q (35/35); live 5-step Chrome CDP walkthrough against isca085.mskcc.org
+- **Known issues / blockers:** Read-hover tooltip fix in igv_bridge.py is local only; awaiting Samuel's go to push to GitHub and sync iris
+- **Exact next steps:** Samuel: say go to upload the igv_bridge.py read-hover tooltip fix to GitHub and sync iris
+
+### 2026-12-07 00:19 · Antigravity · Published igv_session.py dynamic iris auto-wake framework (1b7550e), synced iris + Claude Science, and installed Mac launchd proxy
+- **Done:** Published llm_configs 1b7550e to GitHub and fast-forwarded iris to 1b7550e; synced lab-figure-format into local Claude Science; installed launchd auto-wake proxy (local.lab-igv-proxy) on Mac and verified healthy sleeping state (proxy_running: true, launchd_installed: true).
+- **Key paths:** science-skills/lab-figure-format/{igv_session.py,igv_locus_server.py,igv_bridge.py,SKILL.md,test_lab_figure_format.py}; ~/Library/LaunchAgents/local.lab-igv-proxy.plist
+- **Commands that worked:** git push origin main (1b7550e); iris sh git pull --ff-only (1b7550e); igv_session.py install; igv_session.py status --json
+- **Known issues / blockers:** None
+- **Exact next steps:** None — ready for Samuel's next task
+
+### 2026-12-07 00:10 · Antigravity · Dynamic iris compute-node tunnel, multi-project routing, auth token, and auto-wake proxy (igv_session.py)
+- **Done:** Upgraded igv_locus_server.py with OS-assigned free ports (--port 0), 0600 discovery JSON + X-IGV-Token 403 guard, --idle-timeout auto-shutdown, and MultiProjectRouter (?config=). Built igv_session.py reusing iris Keychain ControlMaster via dynamic ssh -O forward -L + local Mac auto-wake proxy (127.0.0.1:8765) + optional launchd install. Wired config_path and Wake iris button into igv_bridge.py and updated lab-figure-format/SKILL.md so AI agents launch the bridge automatically. Verified live end-to-end Mac -> islogin01 -> isca107.mskcc.org (SLURM job 17286661, cpushort 2h limit caught and fixed): 11.46s cold wake, 403 unauth block, 188.1 ms cold BAM fetch, 58.5 ms cache hit, clean scancel stop. pytest science-skills/ 35/35 passed.
+- **Key paths:** science-skills/lab-figure-format/{igv_session.py,igv_locus_server.py,igv_bridge.py,SKILL.md,test_lab_figure_format.py}
+- **Commands that worked:** pytest science-skills/ -q (35/35); live Mac-to-iris cpushort tunnel test (job 17286661 on isca107.mskcc.org)
+- **Known issues / blockers:** None locally; awaiting Samuel approval to publish to GitHub + sync iris, and optional launchd install on Mac
+- **Exact next steps:** Samuel: approve publishing igv_session.py + server/bridge updates to GitHub/iris, and optionally installing the launchd auto-wake proxy on Mac
+
+### 2026-12-06 23:57 · Antigravity · Published bio-skills 1.7.0 (click-a-dot IGV + turbo mini-BAM + unified IGV skills) to GitHub and synced iris + Claude Science
+- **Done:** Published llm_configs df0fe67 and dotfiles 477874f; updated bio-skills@sahuno 1.6.1 -> 1.7.0 on Mac and iris; synced lab-figure-format into local Claude Science; verified skills-sync doctor (0 failures) and skills-sync status --iris (Mac and iris identical).
+- **Key paths:** science-skills/lab-figure-format/*; plugins/bio-skills/skills/{igv-screenshots,igv-batch-gallery,analysis-gotchas}; ~/.local/share/chezmoi/claude/skills/igv-batch-gallery/SKILL.md
+- **Commands that worked:** git push origin main (llm_configs df0fe67, dotfiles 477874f); claude plugin update bio-skills@sahuno (Mac + iris -> 1.7.0); skills-sync doctor; skills-sync status --iris
+- **Known issues / blockers:** None
+- **Exact next steps:** None — ready for Samuel's next task (restart Claude sessions to pick up bio-skills 1.7.0)
+
+### 2026-12-06 23:53 · Antigravity · Click-a-dot instant IGV bridge, live locus server, hill-climbed Multi-Locus Mini-BAM engine, and IGV skill audit/consolidation
+- **Done:** Audited all 3 IGV skills (igv-screenshots, igv-batch-gallery, igv-reports) and resolved stale ONT hang defaults and routing overlaps; benchmarked pysam extraction (9.07 ms median, 21.5x faster than count_coverage) and IGV 2.19.8 Multi-Locus Mini-BAM batching (1.23 s/locus vs 3.14 s/locus per-locus new = 2.56x speedup) on iris cpushort; built igv_bridge.py, igv_locus_server.py, and igv_batch_turbo.py; wired click-a-dot IGV drawer + 2-locus side-by-side compare + BED export into lab-figure-format; verified 34/34 pytest + live Chrome CDP QA (fixed Int32 1-bp coordinate precision, async race, flex canvas stretch, offline console noise) and added failure modes 10-11 to interactive_html_qa.md; bumped bio-skills to 1.7.0.
+- **Key paths:** science-skills/lab-figure-format/{igv_bridge.py,igv_locus_server.py,interactive_html.py,kernel.py,lab_figure_format.R,SKILL.md,test_lab_figure_format.py}; plugins/bio-skills/skills/{igv-screenshots/SKILL.md,igv-batch-gallery/{SKILL.md,scripts/igv_batch_turbo.py},analysis-gotchas/references/interactive_html_qa.md}; ~/.local/share/chezmoi/claude/skills/igv-batch-gallery/SKILL.md
+- **Commands that worked:** pytest science-skills/ -q (34/34); test_figure_manifest.py (17/17); gotcha_audit.py (21/21); claude plugin validate plugins/bio-skills; iris cpushort benchmarks; live Chrome CDP multi-viewport QA
+- **Known issues / blockers:** None locally; awaiting Samuel approval to publish llm_configs + dotfiles changes to GitHub and sync iris and Claude Science app
+- **Exact next steps:** Samuel: approve publishing llm_configs (bio-skills 1.7.0) and dotfiles igv-batch-gallery update to GitHub + syncing iris and local Claude Science app
+
+### 2026-12-06 23:16 · Antigravity (Gemini 4 Neon) · Sent 2-dot pin/clear fix and interactive HTML QA gotcha registry (llm_configs e2ae882, dotfiles 45a11cb, bio-skills 1.6.1) to GitHub and synced iris
+- **Done:** On Samuel's go [user said]. Pushed 5 files to sahuno/llm_configs main (e2ae882) and visual-grammar.md to private sahuno/dotfiles main (45a11cb). Fast-forwarded both repos on iris and updated bio-skills@sahuno 1.6.0 -> 1.6.1 on both Mac and iris. Verified: skills-sync doctor 0 failures and Mac/iris match at llm_configs e2ae882 / dotfiles 45a11cb.
+- **Key paths:** llm_configs (e2ae882); ~/.local/share/chezmoi (45a11cb); iris:~/projects/llm_configs (e2ae882); iris:~/.local/share/chezmoi (45a11cb)
+- **Commands that worked:** git push origin main; git -C ~/.local/share/chezmoi push origin main; iris sh 'git -C ~/projects/llm_configs pull --ff-only && git -C ~/.local/share/chezmoi pull --ff-only'; claude plugin update bio-skills@sahuno; skills-sync doctor
+- **Known issues / blockers:** none
+- **Exact next steps:** 1. Around 2026-12-07 run tools/skill-preload-report.
+
+### 2026-12-06 23:11 · Antigravity (Gemini 4 Neon) · Registered 9 interactive HTML & browser-QA failure modes in bio-skills analysis-gotchas (v1.6.1) and visual-grammar.md
+- **Done:** Created plugins/bio-skills/skills/analysis-gotchas/references/interactive_html_qa.md with full YAML frontmatter (tool, version_observed, date, status, detect_cmd), all 9 empirically confirmed interactive HTML / browser QA failure modes (inverted heatmap hit-test, narrow/Split-Screen drawer overlap, aspect squish & title collisions, wrong margin cursors, DAG blast-radius bleed, 2-dot pin/clear gaps, dense linked overdraw, DOM-per-dot bloat / rasterize_dense, FreeType 2.14.2 PNG overflow), and a mandatory 6-point live browser QA checklist. Wired into analysis-gotchas/SKILL.md, lab-figure-format/SKILL.md, and ~/.local/share/chezmoi/claude/visual-grammar.md ('Live browser QA' move); bumped bio-skills to 1.6.1. Verified: gotcha_audit.py passed (21 records, 0 errors), claude plugin validate passed, pytest science-skills 33/33 passed, skills-sync doctor passed.
+- **Key paths:** plugins/bio-skills/skills/analysis-gotchas/{references/interactive_html_qa.md,SKILL.md}; plugins/bio-skills/.claude-plugin/plugin.json; science-skills/lab-figure-format/SKILL.md; ~/.local/share/chezmoi/claude/visual-grammar.md
+- **Commands that worked:** python3 plugins/bio-skills/scripts/gotcha_audit.py --root .; claude plugin validate plugins/bio-skills; python3 -m pytest science-skills/ -q; skills-sync doctor
+- **Known issues / blockers:** Both the 2-dot pin/clear fix (interactive_html.py) and this gotcha registry record (bio-skills 1.6.1 + visual-grammar.md) are local on Mac only (not sent to GitHub or iris yet).
+- **Exact next steps:** 1. Samuel: approve sending the 2-dot pin/clear fix + interactive_html_qa.md gotcha registry (bio-skills 1.6.1 + dotfiles) to GitHub main and syncing iris.
+
+### 2026-12-06 23:07 · Antigravity (Gemini 4 Neon) · Improved 2-dot pinning and clearing (auto-pin dot 1 on Shift+Click dot 2, per-row x remove, Esc & Reset View clear pins)
+- **Done:** Verified 2-dot select and clear flow in live Chrome on te_50k_volcano_linked.html. Found and fixed three gaps in interactive_html.py: Shift+Clicking dot 2 while dot 1 is selected now auto-pins both dots, each pinned row has an x remove button, and both Escape and Reset View now clear pinned points and active selection. Re-verified in Chrome (click->pin 2->remove 1 via x->Clear->Escape->Reset View all returned exact expected counts) and pytest science-skills 33/33 passed; synced local Claude Science copy.
+- **Key paths:** science-skills/lab-figure-format/interactive_html.py
+- **Commands that worked:** python3 -m pytest science-skills/ -q
+- **Known issues / blockers:** Local on Mac only (not sent to GitHub or iris yet).
+- **Exact next steps:** 1. Samuel: approve sending this 2-dot pin/clear fix to GitHub main and syncing iris.
+
+### 2026-12-06 23:00 · Antigravity (Gemini 4 Neon) · Sent 6 live-Chrome QA fixes for interactive HTML figures and Run Atlas (60e0c67) to GitHub and synced iris
+- **Done:** On Samuel's go [user said]. Committed and pushed interactive_html.py and figure_atlas.py to sahuno/llm_configs main (60e0c67). Fast-forwarded iris ~/projects/llm_configs to 60e0c67. Both Mac and iris match at 60e0c67.
+- **Key paths:** science-skills/lab-figure-format/{interactive_html.py,figure_atlas.py}; iris:~/projects/llm_configs (60e0c67)
+- **Commands that worked:** git push origin main; iris sh 'git -C ~/projects/llm_configs pull --ff-only'
+- **Known issues / blockers:** none
+- **Exact next steps:** 1. Around 2026-12-07 run tools/skill-preload-report.
+
+### 2026-12-06 22:50 · Antigravity (Gemini 4 Neon) · Live Chrome multi-viewport & pointer QA: fixed 6 layout, hit-test, cursor, and DAG blast-radius issues
+- **Done:** Ran live Chrome DevTools Protocol QA at 1280x760, 640x700 narrow, and 1280x760 Atlas Split-Screen + DAG views. Fixed 6 real issues caught in screenshots: (1) inverted origin=upper heatmap row hit-test + replaced hover dot with crisp cell border; (2) auto-collapsed Data Inspector on narrow (<980px) and embedded Split-Screen iframes with compact embedded toolbar; (3) aspect-ratio-preserving panel layout (±12% clamp) + panel title ellipsis before expand button so wide figures never squish or overlap; (4) context-aware canvas cursor (default in margins, grab on empty plot, pointer on clickable data, crosshair in Box Zoom/Brush); (5) restricted Atlas DAG blast radius to causal data/script/plate edges only (sibling linked_figure links separated) + short wrapped paths in inspector; (6) adaptive translucent highlight rings for dense (>400-match) linked scatter clusters. Re-verified all 4 viewports and 0 JS errors in Chrome, 33/33 science-skills pytest, 17/17 test_figure_manifest.
+- **Key paths:** science-skills/lab-figure-format/{interactive_html.py,figure_atlas.py}
+- **Commands that worked:** python3 -m pytest science-skills/ -q; python3 plugins/bio-skills/scripts/test_figure_manifest.py
+- **Known issues / blockers:** QA polish fixes are local on Mac only (not sent to GitHub or iris yet).
+- **Exact next steps:** 1. Samuel: approve sending the QA layout/pointer/hit-test fixes to GitHub main and syncing iris.
+
+### 2026-12-06 22:32 · Antigravity (Gemini 4 Neon) · Sent linked-figure brushing and Run Figure Atlas DAG (a4e594c, bio-skills 1.6.0) to GitHub and synced iris
+- **Done:** On Samuel's go [user said]. Committed and pushed the 11 linked-figure and Run Atlas files to sahuno/llm_configs main (a4e594c). Fast-forwarded iris ~/projects/llm_configs to a4e594c. Updated bio-skills@sahuno plugin 1.5.0 -> 1.6.0 on both Mac and iris. Verified: skills-sync doctor passed with 0 failures and Mac/iris match at llm_configs a4e594c / dotfiles d0951ef.
+- **Key paths:** llm_configs (a4e594c); iris:~/projects/llm_configs (a4e594c)
+- **Commands that worked:** git push origin main; iris sh 'git -C ~/projects/llm_configs pull --ff-only'; claude plugin update bio-skills@sahuno; skills-sync doctor; skills-sync status --iris
+- **Known issues / blockers:** none (bio-skills 1.6.0 takes effect in the next Claude Code session on Mac and iris)
+- **Exact next steps:** 1. Around 2026-12-07 run tools/skill-preload-report.
+
+### 2026-12-06 22:18 · Antigravity (Gemini 4 Neon) · Built 100x linked-figure brushing, dependency lineage inspector, and standalone Run Figure Atlas & DAG (bio-skills 1.6.0)
+- **Done:** Upgraded interactive_html.py and kernel.py with cross-panel entity linking (link_key + automatic matching across scatter, line, bar, and heatmap rows/columns), Brush-box selection mode (shortcut F) with brushed CSV export, deep-link URL hashes (#select=...&focus=1, #search=..., #panel=..., #theme=...), cross-figure live postMessage sync (lab-figure-select <-> lab-figure-sync), and a Dependencies & Linked Figures inspector card (upstream inputs, producer script+git SHA, dynamic deep-linked companion figures, downstream plates). Built figure_atlas.py (build_figure_atlas) and wired figure_manifest.py --depends-on and --atlas to emit figures/html/index.html with Gallery & cross-figure search, an interactive Inputs->Scripts->Figures->Plates Dependency DAG (with file-mtime staleness and blast-radius highlighting), and a Split-Screen Linked Explorer with live cross-figure brushing. Added postMessage + hash sync to cohort-overview R interactive HTML, bumped bio-skills to 1.6.0, synced lab-figure-format into local Claude Science, and verified 33/33 science-skills pytest, 17/17 test_figure_manifest, 17/17 test_init_project, claude plugin validate, and live Chrome renders of both a 50,000-locus 3-panel linked figure and the 3-figure Run Atlas Gallery + DAG.
+- **Key paths:** science-skills/lab-figure-format/{interactive_html.py,figure_atlas.py,kernel.py,SKILL.md,test_lab_figure_format.py}; plugins/bio-skills/{.claude-plugin/plugin.json,scripts/figure_manifest.py,scripts/test_figure_manifest.py,commands/figure-manifest.md,skills/cohort-overview/scripts/02_plot_cohort_heatmap.R}; claude/CLAUDE.md
+- **Commands that worked:** python3 -m pytest science-skills/ -q; python3 plugins/bio-skills/scripts/test_figure_manifest.py; python3 plugins/bio-skills/scripts/test_init_project.py; claude plugin validate plugins/bio-skills
+- **Known issues / blockers:** Local on Mac only (not committed or pushed to GitHub main or synced to iris yet).
+- **Exact next steps:** 1. Samuel: approve sending the linked-figures & Run Figure Atlas upgrade (bio-skills 1.6.0) to GitHub main and syncing iris. 2. Around 2026-12-07 run tools/skill-preload-report.
+
+### 2026-12-06 21:58 · Antigravity (Gemini 4 Neon) · Sent 4-format interactive HTML figure upgrade to GitHub (llm_configs ed5ffd2, dotfiles d0951ef) and synced iris + bio-skills 1.5.0
+- **Done:** On Samuel's go [user said]. Committed and pushed the 20 4-format interactive HTML figure files to sahuno/llm_configs main (ed5ffd2) and visual-grammar.md to private sahuno/dotfiles main (d0951ef). Fast-forwarded both repos on iris (llm_configs ed5ffd2, dotfiles d0951ef; chezmoi status empty). Updated bio-skills@sahuno plugin 1.4.0 -> 1.5.0 on both Mac and iris. Verified: skills-sync doctor passed with 0 failures and skills-sync status --iris confirms Mac and iris match at ed5ffd2 / d0951ef.
+- **Key paths:** llm_configs (ed5ffd2); ~/.local/share/chezmoi (d0951ef); iris:~/projects/llm_configs (ed5ffd2); iris:~/.local/share/chezmoi (d0951ef)
+- **Commands that worked:** git push origin main; git -C ~/.local/share/chezmoi push origin main; iris sh 'git -C ~/projects/llm_configs pull --ff-only && git -C ~/.local/share/chezmoi pull --ff-only && chezmoi status'; claude plugin update bio-skills@sahuno; skills-sync doctor; skills-sync status --iris
+- **Known issues / blockers:** none (new bio-skills 1.5.0 takes effect in the next Claude Code session on Mac and iris)
+- **Exact next steps:** 1. Around 2026-12-07 run tools/skill-preload-report.
+
+### 2026-12-06 21:53 · Antigravity (Gemini 4 Neon) · Upgraded figure skills and lab rules from 3 formats (PNG/PDF/SVG) to 4 formats including standalone memory-safe interactive HTML
+- **Done:** Built interactive_html.py (zero-CDN HTML5 Canvas + Float32/palette TypedArray binary packing + raw-deflate compression + 64x64 CSR uniform spatial grid + progressive 60fps LOD + zoom/pan/box-zoom/search/pinning/CSV+PNG export + Light/Sage Horizon Dark themes) and wired it into lab-figure-format/kernel.py so save_figure() defaults to png/pdf/svg/html (also added pypdfium2 fallback when macOS FreeType 2.14.2 Agg hits FT_Render_Glyph raster overflow). Added R/ggplot2 4-format helper lab_figure_format.R, 100k-point stress & JS syntax test suite test_lab_figure_format.py (32/32 science-skills pytest pass), and synced lab-figure-format into local Claude Science without overwriting print-plate-assembly. Upgraded claude/CLAUDE.md, bio-skills v1.5.0 (gates, init_project, figure_manifest, analysis-playbooks/figures.md, cohort-overview R interactive HTML heatmap, runtime-resource-study, nfcore-module), guardrails.yml CI, and ~/.local/share/chezmoi/claude/visual-grammar.md. Verified all test suites (pytest 32/32, init_project 17/17, figure_manifest 14/14, verify_run 13/13, hooks 42/42, profiles 10/10, claude plugin validate, skills-sync doctor) and rendered a 50,000-locus 4-panel showcase in headless Chrome.
+- **Key paths:** science-skills/lab-figure-format/{kernel.py,interactive_html.py,lab_figure_format.R,test_lab_figure_format.py,SKILL.md}; science-skills/README.md; claude/CLAUDE.md; plugins/bio-skills/{.claude-plugin/plugin.json,commands/gates.md,scripts/init_project.py,scripts/test_init_project.py,scripts/figure_manifest.py,scripts/test_figure_manifest.py,skills/analysis-playbooks/references/figures.md,skills/cohort-overview/scripts/02_plot_cohort_heatmap.R,skills/cohort-overview/SKILL.md,skills/runtime-resource-study/scripts/summarise_stage.R.template,skills/runtime-resource-study/SKILL.md,skills/nfcore-module/references/module_templates.md}; .github/workflows/guardrails.yml; ~/.local/share/chezmoi/claude/visual-grammar.md
+- **Commands that worked:** python3 -m pytest science-skills/ -q; python3 plugins/bio-skills/scripts/test_init_project.py; python3 plugins/bio-skills/scripts/test_figure_manifest.py; claude plugin validate .; skills-sync doctor
+- **Known issues / blockers:** Changes are saved locally on Mac only (not committed or pushed to GitHub main in llm_configs or dotfiles; iris not synced yet). Pre-existing: 4 unreviewed /data1/ lines in plugins/hpc-site/skills/mskcc-hpc/references/gpu_arch_mismatch.md and newer Claude Science edits in print-plate-assembly (left untouched).
+- **Exact next steps:** 1. Samuel: approve sending the 4-format figure upgrade to GitHub main (llm_configs + dotfiles) and syncing iris. 2. Around 2026-12-07 run tools/skill-preload-report.
+
+### 2026-12-06 15:50 · Antigravity (Gemini 4 Neon) · Sent visual-grammar cleanup to GitHub (a3e24c7) and synced iris
+- **Done:** On Samuel's go [user said]. Committed and pushed the 6 visual-grammar and skill-boundary files to private sahuno/dotfiles main as a3e24c7. Fast-forwarded iris dotfiles to a3e24c7 (chezmoi status empty; visual-grammar.md present on iris). Verified: skills-sync doctor passed with 0 failures across 15 tracked skills; Mac and iris both at a3e24c7.
+- **Key paths:** ~/.local/share/chezmoi (a3e24c7); iris:~/.local/share/chezmoi/claude/visual-grammar.md
+- **Commands that worked:** git -C ~/.local/share/chezmoi push origin main; iris sh 'git -C ~/.local/share/chezmoi pull --ff-only && chezmoi status'; skills-sync doctor; skills-sync status --iris
+- **Known issues / blockers:** none
+- **Exact next steps:** 1. Around 2026-12-07 run tools/skill-preload-report.
+
+### 2026-12-06 15:45 · Antigravity (Gemini 4 Neon) · Promoted visual-grammar.md to shared dotfiles and cleared visual-prototype vs custom-workflow-viz overlaps
+- **Done:** Moved visual_grammar.md out of visual-prototype/resources/ to ~/.local/share/chezmoi/claude/visual-grammar.md so all visual skills share one copy. Added explicit boundary and handoff rules in visual-prototype/SKILL.md, custom-workflow-viz/SKILL.md, scientific-slides-editorial/SKILL.md, and visual-grammar.md (custom-workflow-viz is the single authority for nf-core Metro Maps and Decision-Gate Flows; visual-prototype owns 3-4 option interactive comparison studios for UI, schematics, figures, and slides). Fixed *Tax* -> *tax* (gene/transcript) / Tax (protein) in illustration_grammar.md. Verified: skills-sync doctor passed with 0 failures across 15 tracked skills and 0 stale references to visual_grammar.md remain. Changes are local on Mac only (not pushed to GitHub or pulled on iris yet).
+- **Key paths:** ~/.local/share/chezmoi/claude/visual-grammar.md; ~/.local/share/chezmoi/claude/CLAUDE.md; ~/.local/share/chezmoi/claude/skills/visual-prototype/SKILL.md; ~/.local/share/chezmoi/claude/skills/custom-workflow-viz/SKILL.md; ~/.local/share/chezmoi/claude/skills/scientific-slides-editorial/{SKILL.md,references/illustration_grammar.md}
+- **Commands that worked:** skills-sync doctor; grep -rn 'visual_grammar\.md' ~/.local/share/chezmoi/claude/
+- **Known issues / blockers:** 6 modified/new files in ~/.local/share/chezmoi are local to Mac and not yet pushed to GitHub or pulled on iris.
+- **Exact next steps:** 1. Wait for Samuel's go to push the 6 dotfiles updates to sahuno/dotfiles main and pull on iris. 2. Around 2026-12-07 run tools/skill-preload-report.
+
+### 2026-12-06 15:18 · Antigravity (Gemini 4 Neon) · Adopted 3 Mac skills, pushed private dotfiles (54c043c), and synced iris
+- **Done:** On Samuel's go (Open unknowns row 6). Adopted deslop, colorfigures, and painted-explainer into ~/.local/share/chezmoi/claude/skills/ (originals backed up to ~/.skills-backup-20261206/), wired 39 chezmoi symlink templates across Claude Code, Antigravity (Gemini), and Codex, and verified 0 doctor failures on Mac. Committed and pushed private sahuno/dotfiles main as 54c043c. On iris, backed up the 4 loose Gemini skills and GEMINI.md to ~/.gemini-backup-20261206/, pulled 83f25fd..54c043c fast-forward, and ran chezmoi apply ~/.gemini ~/.codex. Verified: Mac and iris both at 54c043c (iris chezmoi status empty); iris GEMINI.md linked to GEMINI.iris.md while Mac AGENTS.md absent on iris; all 12 shared skills linked across Mac Claude/Antigravity/Codex and iris Antigravity/Codex; skills-sync doctor passed with 0 failures across 15 tracked skills.
+- **Key paths:** ~/.local/share/chezmoi (54c043c); ~/.skills-backup-20261206/; iris:~/.gemini-backup-20261206/; iris:~/.gemini/config/{GEMINI.md,skills/}; iris:~/.codex/skills/
+- **Commands that worked:** skills-sync adopt {deslop,colorfigures,painted-explainer} --from claude; git -C ~/.local/share/chezmoi push origin main; iris sh 'git -C ~/.local/share/chezmoi pull --ff-only && chezmoi apply ~/.gemini ~/.codex'; skills-sync doctor; skills-sync status --iris
+- **Known issues / blockers:** denkyem not synced yet (pull dotfiles and run chezmoi apply when reachable). Third-party use-railway remains an untracked local skill.
+- **Exact next steps:** 1. Around 2026-12-07 run tools/skill-preload-report. 2. When denkyem is reachable, run git -C ~/.local/share/chezmoi pull --ff-only && chezmoi apply there. 3. For any future iris skill, run skills-sync pull-iris --all on Mac.
+
+### 2026-12-06 15:11 · Antigravity (Gemini 4 Neon) · Pulled 4 iris Gemini skills and built unified multi-agent skill sync on Mac
+- **Done:** Pulled scientific-slides-editorial, custom-workflow-viz, igv-batch-gallery, retroem-te-de-workflow and GEMINI.md from iris into private dotfiles (~/.local/share/chezmoi), plus Mac AGENTS.md. Fixed hardcoded /home/ahunos paths in editorial_slide_kit.py and workflow_viz_kit.py and excluded __pycache__. Added skills-manifest.json, skills-sync CLI (status, wire, doctor, pull-iris, adopt, iris-plan), skills-sync-guide.md, and .chezmoiignore guards for machine-specific Gemini rules. Wired 30 chezmoi symlink templates across Claude Code, Antigravity (Gemini), and Codex and applied them locally on Mac. Verified: skills-sync doctor passed with 0 failures (12 tracked skills across all 3 agents) and workflow_viz_kit imported cleanly on Mac. Nothing pushed to GitHub and nothing changed on iris yet.
+- **Key paths:** ~/.local/share/chezmoi/claude/skills/{scientific-slides-editorial,custom-workflow-viz,igv-batch-gallery,retroem-te-de-workflow}; ~/.local/share/chezmoi/claude/skills-manifest.json; ~/.local/share/chezmoi/claude/skills-sync-guide.md; ~/.local/share/chezmoi/gemini/{AGENTS.mac.md,GEMINI.iris.md}; ~/.local/share/chezmoi/scripts/skills-sync; ~/.local/share/chezmoi/.chezmoiignore; ~/.local/bin/skills-sync
+- **Commands that worked:** skills-sync wire; chezmoi apply ~/.local/bin/skills-sync ~/.claude/skills ~/.gemini ~/.codex/skills; skills-sync doctor; skills-sync status --iris
+- **Known issues / blockers:** Private dotfiles changes are uncommitted/unpushed on Mac; iris still holds loose copies in ~/.gemini/config/skills/ and is at 83f25fd vs Mac 21fbe1b. Three Mac-only skills (deslop, colorfigures, painted-explainer) are still untracked local copies.
+- **Exact next steps:** 1. Wait for Samuel's go on Open unknowns row 6 (push dotfiles to GitHub main and run backup-first iris sync via skills-sync iris-plan). 2. Optional: adopt deslop, colorfigures, painted-explainer via skills-sync adopt. 3. Around 2026-12-07 run tools/skill-preload-report.
+
+### 2026-12-03 18:52 · Claude (Opus 5.5) · Checkpoint: iris brought level with the Mac; handoff written
+- **Done:** Handoff note for the iris sync (dotfiles 83f25fd applied on iris, bio-skills 1.4.0 on iris, GPU note 99fc28d on main). Nothing new changed since the 18:01 entry.
+- **Key paths:** docs/handoffs/2026-12-03-1851-iris-synced-with-mac.md; PROGRESS.md
+- **Commands that worked:** iris sh 'chezmoi status'
+- **Known issues / blockers:** none encountered
+- **Exact next steps:** 1. Around 2026-12-07 run tools/skill-preload-report and recommend on joining skill-preload-on-load to main. 2. Samuel: claude auth login before 2026-12-05. 3. Bump hpc-site version at its next change.
+
+### 2026-12-03 18:01 · Claude (Opus 5.5) · iris brought level with the Mac: dotfiles, bio-skills plugin, GPU note
+- **Done:** On Samuel's go (Open unknowns row 5). (a) Mac dotfile edits saved as 83f25fd and sent to GitHub main (private repo sahuno/dotfiles). (b) iris: backups in ~/.dotfile-backup-20261203; Antigravity PATH line moved to ~/.bashrc.local; dotfiles pulled to 83f25fd and chezmoi apply run; chezmoi status now empty; a fresh login shell still has ~/.local/bin on PATH, keyls, claude and agy; .gitconfig now includes ~/.gitconfig.local. (c) bio-skills on iris 1.2.0 -> 1.4.0 (takes effect in the next Claude session there). (d) iris commit c06f027 also held claude/rules/vllm_iris.md.bak_20260829_133517 and docs/llm_responses/20260517_082505_sciauditor-bigger-goals.md, neither of a kind in this public repo; recommitted as 99fc28d with only the two hpc-site GPU files, fetched to the Mac (iris has no GitHub login) and sent to main. The two stray files remain untracked on iris.
+- **Key paths:** ~/.local/share/chezmoi (83f25fd); iris ~/.bashrc.local; iris ~/.dotfile-backup-20261203/; plugins/hpc-site/skills/mskcc-hpc/ (99fc28d)
+- **Commands that worked:** git fetch iris:/home/ahunos/projects/llm_configs main:refs/remotes/irisbox/main && git merge --ff-only irisbox/main && git push origin main; iris sh 'chezmoi status'
+- **Known issues / blockers:** iris cannot push to GitHub (no credentials); send its commits from the Mac as above. hpc-site version not bumped, so the Mac's installed hpc-site does not have the GPU note yet; iris reads its local checkout.
+- **Exact next steps:** 1. Around 2026-12-07 run tools/skill-preload-report. 2. Samuel: claude auth login before 2026-12-05.
+
+### 2026-12-03 17:58 · Claude (Opus 5.5) · Checked whether Mac dotfiles, skills and plugins match iris; iris is behind, nothing changed
+- **Done:** Read-only comparison. Dotfiles on iris stop at ceaae30 (2026-11-24), 12 commits behind GitHub main (4c39723); the Mac also has 3 unsaved edits (CLAUDE.md disliked-designs line, disliked-replies row 41, rewrite-paper colours) plus new claude/disliked-designs.md, on no branch. The checkpoint/denkyem/explain-result/recommend edits match side branch skill-preload-on-load. On iris chezmoi apply would delete the Antigravity PATH line appended to ~/.bashrc and ~/.bash_profile and would add the .gitconfig.local include. Personal skills are not on iris by design (.chezmoiignore ignores .claude/ there); only recommend is linked by hand. iris CLAUDE.md is the lab file from llm_configs. llm_configs on iris is level with GitHub main plus one unsaved commit c06f027. Plugins: bio-skills 1.2.0 on iris vs 1.4.0 on the Mac; bio-guardrails and hpc-site 1.2.0 on both.
+- **Key paths:** PROGRESS.md (Open unknowns row 5); ~/.local/share/chezmoi/.chezmoiignore
+- **Commands that worked:** iris sh 'cd ~/.local/share/chezmoi && git fetch -q && git log --oneline HEAD..origin/main | wc -l'; iris sh 'chezmoi diff ~/.bashrc ~/.bash_profile ~/.gitconfig'
+- **Known issues / blockers:** none; waiting on Samuel's go for Open unknowns row 5
+- **Exact next steps:** 1. On Samuel's go, do row 5 (a)-(d) in order. 2. Around 2026-12-07 run tools/skill-preload-report as before.
+
+### 2026-12-02 22:01 · Claude (Fable 5.2) · Checkpoint: five skills look up state at load, on a side branch; daily report installed; waiting a few days
+- **Done:** Handoff note written; it replaces the 20:48 note. Nothing new changed since the 21:10 entry.
+- **Key paths:** docs/handoffs/2026-12-02-2200-skill-preload-trial-and-monitor.md; tools/skill-preload-report; ~/Library/LaunchAgents/com.sahuno.skill-preload-report.plist
+- **Commands that worked:** tools/skill-preload-report
+- **Known issues / blockers:** none encountered
+- **Exact next steps:** 1. Around 2026-12-07 run tools/skill-preload-report. 2. Load each of the five skills once on iris. 3. Bring Samuel the table and a recommendation on joining branch skill-preload-on-load to main in dotfiles and singularity. 4. Samuel: claude auth login before 2026-12-05.
+
+### 2026-12-02 21:10 · Claude (Fable 5.2) · Daily check on the five skills' load-time look-ups
+- **Done:** Samuel said to wait a few days before the changes join main, and asked for monitoring. Wrote tools/skill-preload-report: it reads the saved Claude Code conversations and counts, per skill, loads where the look-up worked, was not run, failed (skill did not load) or had no block, plus seconds per load and characters added. Checked against today's sessions: it found the three 'not run' loads from the first draft at 20:50 and the working loads after the fix. Installed a daily 08:30 job (com.sahuno.skill-preload-report) that writes ~/.claude/skill-preload-report.txt and shows a Mac notification only if something failed, was not run, took over 5 s or added over 8,000 characters. Ran the job once: exit 0.
+- **Key paths:** tools/skill-preload-report (new, uncommitted); ~/Library/LaunchAgents/com.sahuno.skill-preload-report.plist; ~/.claude/skill-preload-report.txt; ~/.claude/logs/skill-preload-report.{out,err}.log
+- **Commands that worked:** tools/skill-preload-report; tools/skill-preload-report --since 2026-12-02 --tests; launchctl kickstart gui/$(id -u)/com.sahuno.skill-preload-report; remove with: launchctl bootout gui/$(id -u)/com.sahuno.skill-preload-report
+- **Known issues / blockers:** Covers this Mac only, not iris or denkyem. Loads that Samuel types or the idle timer starts have no timing. How a failed load is recorded when the idle timer starts the skill was not seen; the script looks for the error text under a Skill call only. The 5 s and 8,000-character limits are the agent's choice.
+- **Exact next steps:** 1. Around 2026-12-07, run tools/skill-preload-report and bring Samuel the table with a recommendation on joining branch skill-preload-on-load to main in dotfiles and singularity. 2. Before that merge, load each skill once on iris. 3. When the trial ends, remove the daily job or keep it. 4. Samuel: claude auth login before 2026-12-05.
+
+### 2026-12-02 20:53 · Claude (Fable 5.2) · All five skills now look up local state as they load; saved on side copies, live on this Mac
+- **Done:** Resume test passed: a fresh session used the preloaded results and did not rerun step 1. Added load-time blocks to recommend, denkyem, explain-result (dotfiles) and iris (singularity). Found by test: ls, head, cut, find, git status, date and if/[ -f ] run at load with no permission line; ssh, sed, awk, mount and helper scripts do not, and need an allowed-tools line (added to denkyem and iris; recommend rewritten to use head). Each skill was then loaded in a fresh session and showed its results; no connection to iris or denkyem was opened. Committed on branch skill-preload-on-load in both repositories and pushed that branch (dotfiles 00c82e0, singularity 93339ec). The main checkouts carry the same changes uncommitted, so they are live on this Mac only.
+- **Key paths:** ~/.local/share/chezmoi/claude/skills/{checkpoint,recommend,denkyem,explain-result}/SKILL.md; ~/projects/personal/singularity/irismount/skills/iris/SKILL.md; docs/handoffs/2026-12-02-2048-skills-preload-shell-trial.md
+- **Commands that worked:** claude -p 'Load the <skill> skill, then quote its preload section. Run no commands.' --model claude-haiku-5-5; IRIS_INSIDE=1 ssh -O check iris; dk status
+- **Known issues / blockers:** Not tested on iris, denkyem, Codex or Antigravity. On the cluster, explain-result's file search (three folder levels) could be slow in a very large project folder; a load-time command that runs past 2 minutes stops the skill from loading (from the manual, not tested). Test sessions must not run in a folder holding a PROGRESS.md copy: the ledger stop hook makes them write entries (it happened in a scratch copy only; the real ledger was untouched).
+- **Exact next steps:** 1. Use the five skills normally for a few days on the Mac. 2. Then Samuel decides whether branch skill-preload-on-load joins main in dotfiles and singularity, which is what sends it to iris and denkyem; agent recommends waiting until step 1 and one load test on iris. 3. Samuel: claude auth login before 2026-12-05.
+
+### 2026-12-02 20:48 · Claude (Fable 5.2) · Checkpoint: first real save with the preloaded block worked; resume test and four more skills are next
+- **Done:** Samuel said go again. Ran a real save with the changed checkpoint skill: the look-up arrived already done and step 1 was not run by hand. Handoff note written.
+- **Key paths:** docs/handoffs/2026-12-02-2048-skills-preload-shell-trial.md; ~/.local/share/chezmoi/claude/skills/checkpoint/SKILL.md (uncommitted)
+- **Commands that worked:** Skill checkpoint save (preload line: 'checkpoint preload, ran 2026-12-02-2048 in /Users/sahuno/projects/llm_configs')
+- **Known issues / blockers:** A real resume has not been seen yet. Other four skills not started.
+- **Exact next steps:** 1. Run one resume in a fresh session and confirm it used the preloaded block. 2. Commit the checkpoint change on a side branch of the dotfiles and push that branch; ask Samuel before main. 3. Add blocks to iris, recommend, denkyem, explain-result; iris and denkyem commands must never open a connection. 4. Samuel: claude auth login before 2026-12-05.
+
+### 2026-12-02 20:46 · Claude (Fable 5.2) · checkpoint skill now preloads its step-1 look-up as it loads (trial, this Mac only)
+- **Done:** Samuel said go. Added a section 'State when this skill loaded' to the checkpoint skill: date, folder, git status, last 10 commits, newest three handoff notes, whether PROGRESS.md and ledger-append exist. Written step 1 kept as fallback. Tested by loading the live skill in two scratch folders (a git folder with one handoff note; a plain folder with no git and no ledger): the skill loaded and showed the results in both. Decision (mine): left uncommitted in the dotfiles working copy during the trial, so it is live on this Mac only and does not reach iris or denkyem.
+- **Key paths:** ~/.local/share/chezmoi/claude/skills/checkpoint/SKILL.md (uncommitted)
+- **Commands that worked:** claude -p '<ask to quote the State section>' --model claude-haiku-5-5, from a scratch folder; undo with: git -C ~/.local/share/chezmoi checkout claude/skills/checkpoint/SKILL.md
+- **Known issues / blockers:** Not yet seen in a real idle-timer save or a real resume. In a folder with no handoff notes the list shows the shell's 'no matches found' message, which is harmless. Not tested on iris, denkyem, Codex or Antigravity.
+- **Exact next steps:** 1. Watch one idle-timer save and one resume that use the preloaded block; if both are right, commit it in the dotfiles on a side branch and ask Samuel before it goes to main. 2. Then iris, recommend, denkyem, explain-result. 3. Samuel: run claude auth login before 2026-12-05.
+
+### 2026-12-02 20:37 · Claude (Fable 5.2) · Read-only: which five skills gain from running a shell command as they load; no skill edited
+- **Done:** Tested the feature on this Mac with five throwaway skills in the session scratch folder: the command runs when Claude picks the skill from plain words, with no permission line; a block whose last command fails stops the skill from loading; adding '|| true' fixes that. Counted skill use over 3,117 saved conversations since 2026-08-09. Picked checkpoint (159 conversations), iris (17), recommend (15), denkyem (7), explain-result (2, on fit). This agent edited no file. claude/settings.json already had uncommitted changes when the session began (last modified 2026-12-02 07:37: model set to fable, a page-check stop hook, an env line); they are not from this session and were not reviewed.
+- **Key paths:** ~/.claude/skills/checkpoint/SKILL.md (link into ~/.local/share/chezmoi/claude/skills/checkpoint); claude/settings.json (uncommitted, not mine)
+- **Commands that worked:** claude -p '<trigger words>' --model claude-haiku-5-5, run from a scratch folder holding .claude/skills/<probe>/SKILL.md
+- **Known issues / blockers:** Not tested on iris, denkyem, Codex or Antigravity, where the line may stay as plain text. Timeout and output-size limits are from the manual only. This Mac's Claude sign-in ends between 2026-12-05 and 2026-12-08.
+- **Exact next steps:** 1. If Samuel says go, add a preloaded state block to checkpoint in the private dotfiles, keeping the written step 1 as fallback, and watch one idle-timer save and one resume. 2. Only then consider iris, recommend, denkyem, explain-result; for iris and denkyem the command must not open a connection. 3. Samuel: run claude auth login before 2026-12-05. 4. Still open from 2026-11-25: iris auto-pull of dotfiles, and the xcode plugin.
+
+### 2026-11-25 17:05 · Claude (Opus 5.5) · Checkpoint: recommend skill linked on iris; auto-pull offered, not answered
+- **Done:** recommend skill on iris is a symlink into iris's dotfiles checkout (ceaae30); md5 matches laptop. Handoff note written.
+- **Key paths:** docs/handoffs/2026-11-25-1705-recommend-skill-on-iris.md; iris:/home/ahunos/.claude/skills/recommend
+- **Commands that worked:** iris sh 'git -C ~/.local/share/chezmoi pull --ff-only'
+- **Known issues / blockers:** Not yet seen loading in a cluster Claude session. Updates on iris need a manual pull.
+- **Exact next steps:** 1. If Samuel wants it, add a SessionStart pull hook on iris (check compute nodes reach GitHub first). 2. Samuel decides on switching off the xcode plugin at user scope. 3. Pull llm_configs and chezmoi on denkyem once reachable.
+
+### 2026-11-25 16:15 · Claude (Opus 5.5) · iris: recommend skill now a link into the dotfiles checkout
+- **Done:** Replaced the one-off copy at iris:~/.claude/skills/recommend with a symlink to ~/.local/share/chezmoi/claude/skills/recommend on iris, the same pattern the laptop uses. Fast-forwarded iris's dotfiles checkout (was 25 commits behind, no local changes) to ceaae30. md5 still ef6f4de8a2470d16f7c0466e2bebc391. iris's llm_configs was already at e8204f9 (matches origin/main) and does not hold this skill. Did not move the skill into llm_configs: that repo is public and the skill quotes Samuel's working rules.
+- **Key paths:** iris:/home/ahunos/.claude/skills/recommend (symlink); iris:/home/ahunos/.local/share/chezmoi
+- **Commands that worked:** iris sh 'git -C ~/.local/share/chezmoi pull --ff-only'
+- **Known issues / blockers:** Update on iris is a git pull, not automatic. Only commits pushed to sahuno/dotfiles reach iris.
+- **Exact next steps:** 1. Samuel decides whether to switch off the xcode plugin at user scope. 2. Pull llm_configs and chezmoi on denkyem once reachable.
+
+### 2026-11-25 16:10 · Claude (Opus 5.5) · Copied the recommend skill to iris
+- **Done:** Samuel asked to send the recommend skill to iris. Copied SKILL.md (11,206 bytes) to iris:/home/ahunos/.claude/skills/recommend/. md5 matches the laptop copy (ef6f4de8a2470d16f7c0466e2bebc391). The skill names no laptop-only paths. On iris, chezmoi ignores ~/.claude/ (iris keeps its own Claude Code setup), so iris push is the documented route; the iris copy will not follow later edits on the laptop.
+- **Key paths:** ~/.local/share/chezmoi/claude/skills/recommend/SKILL.md (source); iris:/home/ahunos/.claude/skills/recommend/SKILL.md (copy)
+- **Commands that worked:** iris push ~/.local/share/chezmoi/claude/skills/recommend/ /home/ahunos/.claude/skills/recommend/
+- **Known issues / blockers:** Copy, not a link: re-run the push after editing the skill. Not yet seen loading in a cluster Claude session.
+- **Exact next steps:** 1. Samuel decides whether to switch off the xcode plugin at user scope. 2. Pull llm_configs and chezmoi on denkyem once reachable.
+
+### 2026-11-24 09:01 · Claude (Fable 5.2) · Read-only: measured what fills the first request of a session; no files edited by the agent
+- **Done:** Samuel asked why the first message of a session uses 7-9% of the 1M-token window. Measured from transcripts, nothing edited. This CLI session's first request was 58,426 tokens (5.8%): tool definitions about 46% (the Artifact tool alone about 23%), skills list about 19%, system prompt about 9%, deferred tool names about 7%, agent list and MCP server instructions about 4% each, global CLAUDE.md about 4%, ledger hook text about 3%. Of 700 sessions in the last 14 days, 78 started at 70k tokens or more, and 77 of those were Claude desktop app sessions (about 50 full tool definitions against 16 in the CLI). The xcode plugin (16 skills, 54 tool names) has zero recorded tool calls or skill loads. The only change to claude/settings.json in this session is Samuel's own /model command (model opus to fable); the rest of that file's uncommitted diff predates the session. Findings reported in chat; no settings changed and none decided.
+- **Key paths:** claude/settings.json (model line only, by /model); transcripts read under ~/.claude/projects/*/*.jsonl
+- **Commands that worked:** python3 over ~/.claude/projects/<project>/<session>.jsonl: first assistant record's message.usage gives the first-request tokens; the api-request-shape record gives tool and system prompt sizes; the api-request-blob records give the message text
+- **Known issues / blockers:** Per-part token figures are estimates (characters scaled to the measured 58,426 total). Transcripts older than 2026-09-03 had expired, so 'never used' covers roughly the last three months. A documentation lookup on which start-up items can be switched off was still running when this was written.
+- **Exact next steps:** 1. Samuel decides whether to switch off the xcode plugin at user scope (agent's recommendation: do). 2. Pull llm_configs and chezmoi on denkyem once it is reachable.
+
+### 2026-11-24 08:45 · Claude (Opus 5.5) · Added the 'say first whether I need to act' rule; pushed dotfiles
+- **Done:** Samuel approved both items. Added '- Every reply says first whether I need to do anything.' under Communication in the global CLAUDE.md. Committed CLAUDE.md and disliked-replies.md (now 40 filled rows, Samuel added 37 to 40) to the private dotfiles repo as ceaae30 and pushed to origin/main.
+- **Key paths:** ~/.local/share/chezmoi/claude/CLAUDE.md; ~/.local/share/chezmoi/claude/disliked-replies.md
+- **Commands that worked:** git -C ~/.local/share/chezmoi commit && git push origin main
+- **Known issues / blockers:** Other machines get the change only after chezmoi update / git pull there (denkyem still unreachable).
+- **Exact next steps:** 1. Pull llm_configs on denkyem once reachable, and chezmoi update there. 2. Add rows to disliked-replies.md as they come up.
+
+### 2026-11-24 08:35 · Claude (Opus 5.5) · Closed unknown #2; wrote the disliked-replies file
+- **Done:** Samuel approved closing open unknown #2 (gates/review/wrapup wording): decided 2026-11-24, no change. Built a table of 36 real replies Samuel disliked, from a search of all transcripts in ~/.claude/projects for complaints ('i dont understand', 'what do you mean', 'plain english', 'wtf', 'too jargony', 'confused') plus feedback memory notes. Each row has the reply, context (project, date, situation), Samuel's reaction, why it failed and the source; grouped into six patterns. Added a pointer line under Communication in the global CLAUDE.md (pointer only, no new rule). Kept in the private dotfiles repo, not here, because llm_configs is public and the rows name unpublished projects.
+- **Key paths:** ~/.local/share/chezmoi/claude/disliked-replies.md (new); ~/.local/share/chezmoi/claude/CLAUDE.md (one line added); PROGRESS.md (unknown #2 closed)
+- **Commands that worked:** python3 -I scan over ~/.claude/projects/*/*.jsonl for user messages matching the complaint regex (script in the session scratchpad); ledger-lint PROGRESS.md
+- **Known issues / blockers:** Dotfiles changes are not committed or pushed (Samuel's call). Rows marked 'Memory note' (17, 33, 34, 35) describe the reply; the reply text itself was not found.
+- **Exact next steps:** 1. Pull llm_configs on denkyem once reachable. 2. Commit and push the dotfiles repo (disliked-replies.md and the CLAUDE.md line) when Samuel says go. 3. Add new rows to disliked-replies.md as they come up.
+
+### 2026-11-24 07:55 · Claude (Opus 5.5) · Read-only: listed Samuel's communication rules; no files changed
+- **Done:** Answered 'do I have a set communication style?' from ~/.claude/CLAUDE.md (Communication section) and the deslop, plain-english, explain-result and recommend skills. Nothing edited. The stop hook flagged claude/settings.json and package-lock.json, but both were already dirty when the session started (mtimes 2026-11-23 08:33 and 2026-11-22 18:17); this session did not touch them.
+- **Key paths:** ~/.claude/CLAUDE.md; ~/.claude/skills/{deslop,plain-english,explain-result,recommend}/SKILL.md
+- **Commands that worked:** grep -niE 'never|do not|avoid' ~/.claude/skills/<skill>/SKILL.md; stat -f '%Sm %N' claude/settings.json package-lock.json
+- **Known issues / blockers:** claude/settings.json and package-lock.json are uncommitted from earlier sessions, origin unrecorded here. ledger-lint warns open unknown #2 is past its 2026-10-29 decide-by (Samuel's call). No collected examples of disliked replies exist yet.
+- **Exact next steps:** 1. Pull llm_configs on denkyem once reachable. 2. Optional: if Samuel pastes replies he disliked, add them as quoted examples under Communication in ~/.claude/CLAUDE.md.
+
+### 2026-11-21 01:59 · Claude (Opus 5.5) · Merged PR #30; Mac and iris on e8204f9; denkyem unreachable
+- **Done:** Samuel said go ahead. Merged PR #30 as e8204f9 (12/12 checks). Mac: git stash, pull --ff-only, stash pop; the local edits to claude/settings.json and PROGRESS.md are kept, JSON valid, 3 guarded hooks present. iris: the checkout (/data1/greenbab/users/ahunos/apps/llm_configs; ~/projects/llm_configs links to it) was on lessons/retroem-option4, whose head 2324701 is already in origin/main; switched to main and pulled to e8204f9. Untracked claude/rules/ and docs/llm_responses/ left alone. iris's ~/.claude/settings.json is its own file with no claude-speak hooks, so the change does not touch it.
+- **Key paths:** claude/settings.json
+- **Commands that worked:** gh pr merge 30 --merge --delete-branch; git stash && git pull --ff-only origin main && git stash pop; iris sh 'cd .../apps/llm_configs && git checkout main && git pull --ff-only origin main'
+- **Known issues / blockers:** denkyem did not answer (ssh: Operation timed out: off, asleep or off the network), so it is still on the old commit. Its settings.json links to this repo but it never had bc85052, so nothing is broken there now.
+- **Exact next steps:** When denkyem is back: ~/.claude/skills/denkyem/scripts/dk sh 'git -C ~/projects/llm_configs pull -q --ff-only origin main' (and optionally chezmoi update for the recommend skill).
+
+### 2026-11-21 01:56 · Claude (Opus 5.5) · Opened PR #30: claude-speak hooks guarded
+- **Done:** On branch claude-speak-guard (from local main, so it carries bc85052), each claude-speak hook now reads 'if [ -x ~/.local/bin/claude-speak ]; then ~/.local/bin/claude-speak <event>; fi'. Commit dc6da1b. Opened https://github.com/sahuno/llm_configs/pull/30; all CI checks pass. Removed the temporary worktree ../llm_configs-guard.
+- **Key paths:** claude/settings.json (lines 31, 42, 53 on the branch)
+- **Commands that worked:** HOME=<fake> sh -c '<hook command>' → exit 0, no output; unguarded → exit 127; gh pr checks 30
+- **Known issues / blockers:** Not merged (main is Samuel's). The local main checkout has unrelated uncommitted edits in claude/settings.json (autoMode block, plugins), so after merging use git stash && git pull && git stash pop. The local main still has bc85052 unpushed; it will match origin once #30 merges.
+- **Exact next steps:** Samuel: merge PR #30. Then Claude: git stash && git pull && git stash pop in ~/projects/llm_configs; on denkyem and iris git pull.
+
+### 2026-11-21 01:37 · Claude (Opus 5.5) · Pushed dotfiles main; held llm_configs main
+- **Done:** Samuel said push. Pushed ~/.local/share/chezmoi main to sahuno/dotfiles (private): c2eb019..d229da1, three commits (d229da1 recommend skill; ca89f30 removes book-chapters and readalong-audio, which exist in Neolibrary/.claude/skills; 010203e op tab-completion, no secrets). Did not push llm_configs main (bc85052, claude-speak hooks): repo is public and settings.json is shared with denkyem, where ~/.local/bin/claude-speak probably does not exist, so every prompt there would show a hook error.
+- **Key paths:** ~/.local/share/chezmoi; claude/settings.json
+- **Commands that worked:** cd ~/.local/share/chezmoi && git push origin main
+- **Known issues / blockers:** llm_configs main still 1 ahead of origin. claude-speak on denkyem not checked.
+- **Exact next steps:** Guard the three claude-speak hooks so they do nothing when the script is missing, on a side branch with a PR; Samuel merges.
+
+### 2026-11-20 20:40 · Claude (Opus 5.5) · Checkpoint: skills shared with Antigravity; recommend made agent-neutral
+- **Done:** recommend, plain-english, deslop linked into ~/.gemini/config/skills/ and seen by Antigravity; recommend rewritten to name no agent, revised after Fable review, committed d229da1 in chezmoi (not pushed).
+- **Key paths:** docs/handoffs/2026-11-20-2039-skills-shared-with-antigravity.md; ~/.local/share/chezmoi/claude/skills/recommend/SKILL.md; ~/.gemini/config/skills/
+- **Commands that worked:** agy -p '<prompt>' --print-timeout 120s --settings '{"permissions":{"allow":["read_file(*)"]}}'
+- **Known issues / blockers:** Desktop app not opened; tests used the agy CLI. chezmoi d229da1 and llm_configs main (ahead 1) unpushed; pushes are Samuel's.
+- **Exact next steps:** 1. Nothing required; Samuel may push chezmoi main. 2. Optional: link recommend for Codex. 3. Optional: share iris, denkyem, checkpoint with Antigravity.
+
+### 2026-11-20 19:49 · Claude (Opus 5.5) · Committed the recommend skill to the chezmoi repo
+- **Done:** Samuel said go. Committed claude/skills/recommend/SKILL.md as d229da1 on main in ~/.local/share/chezmoi. Not pushed. Left the two unrelated uncommitted changes there (claude/CLAUDE.md, claude/skills/checkpoint/SKILL.md) alone.
+- **Key paths:** ~/.local/share/chezmoi/claude/skills/recommend/SKILL.md
+- **Commands that worked:** cd ~/.local/share/chezmoi && git add claude/skills/recommend/SKILL.md && git commit
+- **Known issues / blockers:** Commit is on main, not pushed; a push to main is Samuel's call.
+- **Exact next steps:** None for this thread.
+
+### 2026-11-20 19:41 · Claude (Opus 5.5) · recommend skill: Fable review applied; Antigravity triggers it unprompted
+- **Done:** Fable 5.2 reviewed the agent-neutral rewrite. Applied 7 changes: a line saying that inside the reply 'me' is the agent and 'you' is Samuel; Owner label 'yours (Samuel's)' or 'mine (the agent's)'; ledger entries via ledger-append --who '<tool> (<model>)'; a fallback for tools whose rules forbid editing (Antigravity voice talks); 'X was recommended earlier (by me, or name who)' because agents share one ledger; 'memory notes if your tool keeps any'; dropped the checkpoint-skill mention. Did not add a routing line to ~/.gemini/AGENTS.md: Antigravity loaded recommend from its description alone, labelled a push 'Yours' and a rename 'mine'.
+- **Key paths:** ~/.local/share/chezmoi/claude/skills/recommend/SKILL.md; backups in /private/tmp/claude-503/-Users-sahuno-projects-llm-configs/c224af73-5b58-42ae-87c0-0c5c7381660c/scratchpad/ (recommend-SKILL.before.md, recommend-SKILL.round2.md)
+- **Commands that worked:** agy -p '<two decisions; strongest recommendation?>' --output-format stream-json --settings '{"permissions":{"allow":["read_file(*)"]}}' > trigger.jsonl; grep -oE 'skills/[a-z-]+/SKILL.md' trigger.jsonl  → recommend loaded 2x
+- **Known issues / blockers:** Skill folder still untracked in the chezmoi repo. Codex has no recommend link (~/.codex/skills has only use-railway).
+- **Exact next steps:** Commit claude/skills/recommend in chezmoi when Samuel says so.
+
+### 2026-11-20 19:36 · Claude (Opus 5.5) · Made the recommend skill agent-neutral
+- **Done:** Replaced the two-line 'read Claude as yourself' patch with a real rewrite: the decision owner is now 'you' (the agent running the skill), the reply label is 'mine', and ledger entries go under the agent's own name. The description no longer says 'Claude's'. 'Claude' stays only in the 'Written for' line, the two dated history notes about what Claude did on 2026-11-17, and the example agent names. Antigravity's command-line tool then answered: a variable rename is its own decision, recorded as 'Gemini (Antigravity)'.
+- **Key paths:** ~/.local/share/chezmoi/claude/skills/recommend/SKILL.md; backup of the old version: /private/tmp/claude-503/-Users-sahuno-projects-llm-configs/c224af73-5b58-42ae-87c0-0c5c7381660c/scratchpad/recommend-SKILL.before.md (temporary folder)
+- **Commands that worked:** agy -p '<question>' --print-timeout 120s --settings '{"permissions":{"allow":["read_file(*)"]}}'
+- **Known issues / blockers:** The skill folder is untracked in the chezmoi git repo, so the old version exists only in a temporary backup. Claude Code picked up the new description in this session (the skill list refreshed).
+- **Exact next steps:** Commit claude/skills/recommend in the chezmoi repo when Samuel asks.
+
+### 2026-11-20 19:29 · Claude (Opus 5.5) · Checked Antigravity loads the linked skills
+- **Done:** Antigravity's command-line tool (agy) lists recommend, plain-english and deslop among its skills, so it follows the symlinks in ~/.gemini/config/skills/. In a second run it quoted recommend's new 'If you are another agent' line word for word and said 'Claude's decisions are my own decisions to make'.
+- **Key paths:** none changed
+- **Commands that worked:** agy -p 'List the names of every skill available to you...' --print-timeout 120s --disable-slash-commands; agy -p '<quote the line>' --print-timeout 120s --settings '{"permissions":{"allow":["read_file(*)"]}}'  (the --settings value applies to that run only and is not saved)
+- **Known issues / blockers:** The test used the agy CLI, not the Antigravity desktop app. The app's built-in docs (~/.gemini/antigravity/builtin/skills/plugin/SKILL.md:180) name the same folder, but the app window itself was not opened.
+- **Exact next steps:** None needed. If a skill is ever missing in the app, replace that link with a copy.
+
+### 2026-11-20 19:26 · Claude (Opus 5.5) · recommend run on the Antigravity sharing; two more skills linked
+- **Done:** Dropped my earlier suggestion to copy the decision-owner list into ~/.gemini/AGENTS.md: recommend's step 2 already holds that list, and AGENTS.md already lists push, deploy, delete, send, spend and changing a ledger decision. Added one line to recommend telling a non-Claude agent to read 'Claude' as itself. Linked plain-english and deslop into ~/.gemini/config/skills/ (both have no Claude-specific references).
+- **Key paths:** ~/.local/share/chezmoi/claude/skills/recommend/SKILL.md (lines 10-11); ~/.gemini/config/skills/{plain-english,deslop} (symlinks, outside this repo)
+- **Commands that worked:** ln -s ~/.local/share/chezmoi/claude/skills/plain-english ~/.gemini/config/skills/plain-english; ln -s ~/.claude/skills/deslop ~/.gemini/config/skills/deslop
+- **Known issues / blockers:** Antigravity's built-in docs confirm ~/.gemini/config/skills/ but say nothing about symlinks, so it is unconfirmed that the app follows them. claude/skills/recommend/ is untracked in the chezmoi repo.
+- **Exact next steps:** Samuel: open Antigravity > agent panel > Customizations and check recommend, plain-english and deslop are listed. If they are missing, Claude replaces the links with copies.
+
+### 2026-11-20 19:20 · Claude (Opus 5.5) · Shared the recommend skill with Antigravity
+- **Done:** Antigravity reads the same SKILL.md format as Claude Code. Its global skills folder is ~/.gemini/config/skills/ (current docs; ~/.gemini/antigravity/skills/ is the old path). Linked recommend there so the chezmoi copy stays the single source.
+- **Key paths:** ~/.gemini/config/skills/recommend -> ~/.local/share/chezmoi/claude/skills/recommend (outside this repo)
+- **Commands that worked:** mkdir -p ~/.gemini/config/skills && ln -s ~/.local/share/chezmoi/claude/skills/recommend ~/.gemini/config/skills/recommend
+- **Known issues / blockers:** Not yet confirmed that Antigravity lists it (Customizations menu in the agent panel). The skill says 'Claude' 17 times and leans on the decision-owner list in ~/.claude/CLAUDE.md, which Antigravity does not read; ~/.gemini/AGENTS.md has only a partial version (line 56).
+- **Exact next steps:** Samuel: open Antigravity, check recommend appears under Customizations, try 'what do you recommend'. Link other skills the same way if wanted.
+
+### 2026-11-14 20:43 · Claude (Opus 5.5) · Put ledger-lint on PATH on the Mac
+- **Done:** ledger-lint existed in ~/projects/personal/singularity/ledger/ but had no link in ~/.local/bin, so agents could not run it by name (the stop hook still found it next to ledger-hook). Added the symlink, same as ledger-append and ledger-hook. Ran it on this ledger: 0 errors, 1 warning (open unknown #2 past its 2026-10-29 decide-by).
+- **Key paths:** ~/.local/bin/ledger-lint -> ~/projects/personal/singularity/ledger/ledger-lint (outside this repo)
+- **Commands that worked:** ln -s ~/projects/personal/singularity/ledger/ledger-lint ~/.local/bin/ledger-lint; ledger-lint PROGRESS.md
+- **Known issues / blockers:** Open unknown #2 is overdue (decide-by 2026-10-29). PROGRESS.md and claude/settings.json still uncommitted.
+- **Exact next steps:** Samuel: decide open unknown #2 or set a new decide-by. Then the earlier steps: on iris git pull + claude plugin update bio-skills@sahuno; on denkyem git pull + install hookify, security-guidance, pyright-lsp.
+
+### 2026-11-14 09:44 · Claude (Opus 5.5) · Merged PR #29 (independent-study) into main
+- **Done:** Merged PR #29 as 053f28e after 12/12 checks passed. Local copy switched to main and fast-forwarded; branch independent-study-plugin deleted locally and on GitHub. learn-samuel is still on disk (ignored by git) and the installed plugin is 0.1.2.
+- **Key paths:** none changed by hand
+- **Commands that worked:** gh pr merge 29 --merge; git switch main && git pull --ff-only; git branch -d independent-study-plugin; git push origin --delete independent-study-plugin
+- **Known issues / blockers:** PROGRESS.md and claude/settings.json remain uncommitted (earlier unrelated edits plus today's ledger lines and the enabledPlugins entry).
+- **Exact next steps:** On iris: git pull, claude plugin update bio-skills@sahuno. On denkyem: git pull, install hookify, security-guidance, pyright-lsp. Commit PROGRESS.md and claude/settings.json when convenient.
+
+### 2026-11-14 09:43 · Claude (Opus 5.5) · Opened PR #29 (independent-study); all checks pass
+- **Done:** Opened https://github.com/sahuno/llm_configs/pull/29 from independent-study-plugin to main. Every GitHub check passed, including 'plugin manifests' (claude plugin validate) and 'SKILL.md casing'. Not merged.
+- **Key paths:** none changed
+- **Commands that worked:** gh pr checks 29
+- **Known issues / blockers:** none
+- **Exact next steps:** Samuel merges PR #29 on GitHub (or asks Claude to). After merge: git switch main && git pull.
+
+### 2026-11-14 09:41 · Claude (Opus 5.5) · independent-study pushed on a branch (startup-climb only); learn-samuel kept local
+- **Done:** Samuel accepted the recommendation. Added plugins/independent-study/skills/learn-samuel/ and plugins/independent-study/commands/ to .gitignore; rewrote the plugin README, plugin.json and marketplace descriptions to describe only startup-climb; version 0.1.2. Installed copy still has both skills (cache 0.1.2 lists learn-samuel, startup-climb, dd, mm, sw), because a directory marketplace installs from disk. Created ~/projects/personal/independent-study and enabled the plugin there at local scope; user scope stays false. Committed 7c1d259 on branch independent-study-plugin (only .gitignore, marketplace.json, plugins/independent-study) and pushed.
+- **Key paths:** .gitignore; .claude-plugin/marketplace.json; plugins/independent-study/{README.md,.claude-plugin/plugin.json}; ~/projects/personal/independent-study/.claude/settings.local.json
+- **Commands that worked:** git ls-tree -r --name-only origin/independent-study-plugin plugins/independent-study (7 files, all startup-climb); cd ~/projects/personal/independent-study && claude plugin enable independent-study@sahuno --scope local
+- **Known issues / blockers:** CI runs only on pull requests and pushes to main, so no checks ran on the branch. PROGRESS.md and claude/settings.json are still uncommitted because they also hold earlier unrelated edits. learn-samuel's only copies are this Mac's working folder, the plugin cache, and ~/Downloads/learn-samuel.skill (original, without today's edits).
+- **Exact next steps:** Open a pull request from independent-study-plugin to main so CI runs, then merge. Commit PROGRESS.md and claude/settings.json together with the earlier edits when convenient.
+
+### 2026-11-14 09:04 · Claude (Opus 5.5) · independent-study installed (off by default); startup-climb verified end to end on Stripe
+- **Done:** Installed independent-study@sahuno at user scope and disabled it there, matching bio-skills (Samuel: only in chosen folders). Trigger test: in a scratch folder with the plugin switched on locally, headless 'claude -p "show me Stripe's funding journey"' called Skill independent-study:startup-climb, then read the example and loaded WebSearch (stopped at --max-turns 2 by design). Full run by hand following the installed SKILL.md: 13 web searches (every round plus current status: still private, no S-1), data file, build from the installed copy, Playwright screenshots at 1200 and 390 px, publish. Screenshots found crowded labels at phone width and that null-valuation camps before the first valued camp are drawn at that camp's height (template interp clamps), so YC/Seed/G+/Buyback flags were folded into cards and notes (13 camps). Added both lessons to startup-climb SKILL.md; version 0.1.1; installed copy updated.
+- **Key paths:** plugins/independent-study/skills/startup-climb/SKILL.md; plugins/independent-study/.claude-plugin/plugin.json (0.1.1); claude/settings.json (enabledPlugins independent-study@sahuno false); published page https://claude.ai/artifact/Gocq8n6VUZjRqLU9cTkTrS (private)
+- **Commands that worked:** claude plugin install independent-study@sahuno --scope user; claude plugin disable independent-study@sahuno --scope user; (in a folder) claude plugin enable independent-study@sahuno --scope local; claude -p "show me Stripe's funding journey" --max-turns 2 --output-format stream-json --verbose; npx -y playwright@1.56.1 screenshot --viewport-size=390,844 --wait-for-timeout=1500 file://<page> out.png; claude plugin update independent-study@sahuno --scope user
+- **Known issues / blockers:** At phone width the Series A flag touches the $100M axis label (template layout, not fixed). The data file and page live only in the session scratchpad. Still uncommitted; repo-public question (open unknown 4) still open.
+- **Exact next steps:** Samuel names the folders to switch it on in (claude plugin enable independent-study@sahuno --scope local, run inside each folder). Then answer open unknown 4 and commit on a branch.
+
+### 2026-11-14 08:44 · Claude (Opus 5.5) · New plugin independent-study: learn-samuel + startup-climb (from claude.ai)
+- **Done:** Built plugins/independent-study from two claude.ai skill downloads: ~/Downloads/startup-climb.skill (Samuel's startup funding to IPO mountain) and ~/Downloads/learn-samuel.skill. Moved learn-samuel's dd/sw/mm command files to the plugin's commands/ and rewrote their header descriptions without the colons and dashes that broke strict YAML, adding argument-hint lines. README lists them as /independent-study:dd, :sw, :mm (bare /dd untested). Replaced startup-climb's claude.ai paths (/home/claude, /mnt/user-data/outputs, /path/to) with a working folder and <skill-dir>/scripts/build.py; Artifact icon is now 'chart' instead of an emoji favicon. Added a README and a marketplace.json entry (category learning). Not committed, not installed.
+- **Key paths:** plugins/independent-study/{.claude-plugin/plugin.json,README.md,commands/{dd,sw,mm}.md,skills/learn-samuel/,skills/startup-climb/}; .claude-plugin/marketplace.json
+- **Commands that worked:** claude plugin validate plugins/independent-study  (passed; one warning: no icon, matters only for directory submission). claude plugin validate .  (marketplace passed). cd plugins && claude --plugin-dir ./independent-study plugin details independent-study  (5 skills: dd, learn-samuel, mm, startup-climb, sw; ~709 tokens always-on). python3 -I plugins/independent-study/skills/startup-climb/scripts/build.py plugins/independent-study/skills/startup-climb/assets/example-anthropic.json <scratch>/anthropic-climb.html  (Wrote ... with 10 camps)
+- **Known issues / blockers:** Repo sahuno/llm_configs is PUBLIC; learn-samuel names Samuel's research topics; the list is in the private dotfiles, claude/private-notes/llm_configs-ledger.md and so would become public on push. learn-samuel's triggers ('explain', 'I don't understand') overlap the global CLAUDE.md routing of 'I don't understand' to plain-english. Unrelated uncommitted changes (PROGRESS.md, claude/settings.json) were already on main and were left alone.
+- **Exact next steps:** Samuel: choose install scope (user scope costs ~709 tokens every session; bio-skills was kept off user scope for that reason) and whether the repo being public is fine for learn-samuel. Then branch, commit, and /plugin install independent-study@sahuno; run one startup-climb request end to end to check the Artifact publish.
+
+### 2026-11-01 11:16 · Claude Opus 5.5 · No repo files changed; added 12-step VPS setup guide to the explainer artifact
+- **Done:** Added 'Setting one up, step by step' to https://claude.ai/artifact/YRNQ1JjvdqDmi8JnnmeoyB (v3): Ubuntu 24.04, 5 parts / 12 steps (SSH key, create server, root login, update, user, test, SSH hardening via sshd_config.d/00-hardening.conf, ufw, unattended-upgrades, ~/.ssh/config shortcut, tmux + systemd unit, snapshot), monthly check, lockout recovery. Painted step numbers, progress ribbon, per-browser ticks, copy buttons.
+- **Key paths:** Artifact only; source vps-box.html in session scratchpad
+- **Commands that worked:** node --check (SYNTAX_OK); headless Chrome screenshot of the setup section
+- **Known issues / blockers:** Commands written from knowledge of Ubuntu 24.04, not run on a real VPS.
+- **Exact next steps:** Unchanged: 1. On iris: git pull, claude plugin update bio-skills@sahuno. 2. On denkyem: git pull, install hookify, security-guidance, pyright-lsp. 3. Trigger evals for gates, review, wrapup.
+
+### 2026-11-01 11:08 · Claude Opus 5.5 · No repo files changed; added commercial VPS section to the explainer artifact
+- **Done:** Added 'Renting one: the commercial market' to https://claude.ai/artifact/YRNQ1JjvdqDmi8JnnmeoyB (v2): watercolor price bars for a 2 vCPU/4 GB plan, 7-provider table (Hetzner, OVHcloud, Contabo, Vultr, DigitalOcean, Akamai, Lightsail), SLA downtime blots, hidden costs, tradeoffs, sources. Prices checked 2026-11-01 on provider pages; Vultr via its public API.
+- **Key paths:** Artifact only; source vps-box.html in session scratchpad, not in repo
+- **Commands that worked:** curl -s 'https://api.vultr.com/v2/plans?type=vc2&per_page=20' (public plan list); node --check (SYNTAX_OK)
+- **Known issues / blockers:** Not checked: Hetzner CX23 specs and stock (third-party only), Vultr current SLA text (403), backup prices at Hetzner/OVHcloud/Contabo/Akamai, OVHcloud commitment term.
+- **Exact next steps:** Unchanged: 1. On iris: git pull, claude plugin update bio-skills@sahuno. 2. On denkyem: git pull, install hookify, security-guidance, pyright-lsp. 3. Trigger evals for gates, review, wrapup.
+
+### 2026-11-01 10:59 · Claude Opus 5.5 · No repo files changed; published a watercolor VPS explainer artifact
+- **Done:** Answered 'what is a VPS box?' with an interactive watercolor page (slider splits one machine into 1-8 VPS rooms; comparison with Mac, denkyem, iris). Unrelated to llm_configs code.
+- **Key paths:** Artifact https://claude.ai/artifact/YRNQ1JjvdqDmi8JnnmeoyB; source in session scratchpad (vps-box.html), not in the repo
+- **Commands that worked:** node --check on the page script (SYNTAX_OK)
+- **Known issues / blockers:** Page not viewed rendered before publishing (no preview tool this session). Earlier next steps unchanged.
+- **Exact next steps:** Unchanged: 1. On iris: git pull, claude plugin update bio-skills@sahuno. 2. On denkyem: git pull, install hookify, security-guidance, pyright-lsp. 3. Trigger evals for gates, review, wrapup.
+
+### 2026-10-31 19:52 · Claude Opus 5.5 · PR #28 merged; bio-skills 1.4.0 on the Mac
+- **Done:** Pushed official-plugins-gaps, opened PR #28; all 12 CI checks passed (plugin manifests log shows claude plugin validate ran and passed). Merged 2026-10-31 23:52 as 2c38d84; local main fast-forwarded. Updated bio-skills 1.3.2 -> 1.4.0 on the Mac at user scope and the two local-scope installs (singularity, democancerVaccineDBAgent). gotcha_audit.py runs from the installed 1.4.0 cache (13 records, all complete).
+- **Key paths:** ~/.claude/plugins/cache/sahuno/bio-skills/1.4.0; ~/.claude/plugins/installed_plugins.json
+- **Commands that worked:** gh pr merge 28 --merge; claude plugin marketplace update sahuno; claude plugin update bio-skills@sahuno; (cd PROJECT && claude plugin update bio-skills@sahuno --scope local)
+- **Known issues / blockers:** iris and denkyem not updated yet (separate machines). The two untracked docs (gstack comparison, docs/handoffs/) are still uncommitted.
+- **Exact next steps:** 1. On iris: git pull in llm_configs, then claude plugin update bio-skills@sahuno. 2. On denkyem: git pull, install hookify, security-guidance, pyright-lsp (claude plugin install NAME@claude-plugins-official --scope user) and npm install -g pyright. 3. Add trigger evals for gates, review, wrapup (Open unknown 2).
 
 ### 2026-10-31 19:46 · Claude Opus 5.5 · Did items 1-5 from the official-plugins comparison; installed hookify, security-guidance, pyright-lsp
 - **Done:** On branch official-plugins-gaps: (1) bio-guardrails on at user scope (0 tokens; hooks only fire on genomic files, data/raw, Snakefiles, genome names). (2) Shortened the 8 longest bio-skills descriptions (941-1,272 -> 390-521 chars); always-on cost ~5,522 -> ~3,848 tokens (claude --plugin-dir ./plugins/bio-skills plugin details bio-skills). Added 8 trigger evals in plugins/bio-skills/evals/; all 8 loaded the right skill (1 run each, $2.25); a wrong-name control scored 0. bio-skills 1.4.0. (3) MIT LICENSE, license field in all three plugin.json, README section. (4) gotcha_audit.py moved into plugins/bio-skills/scripts/ with --root; commands call ${CLAUDE_PLUGIN_ROOT}/scripts/; tested plugin-only (13 records), repo (--root ., 19), and a cache-layout copy. (5) CI manifests job now runs claude plugin validate (CLI pinned 2.1.316; works signed out; exits 1 on a broken manifest). Installed hookify, security-guidance, pyright-lsp (user scope) and pyright 1.1.414 via npm; env ENABLE_CODE_SECURITY_REVIEW=0 keeps only the free pattern warnings. Commit also carries the older uncommitted settings.json diff (diagram-design, effort levels) and the statusline commit.
