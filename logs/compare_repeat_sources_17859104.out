@@ -1,0 +1,138 @@
+[2026-12-08 20:59:27] INFO === Session ===
+[2026-12-08 20:59:27] INFO version=0.1.0 python=3.10.14 host=isca042.mskcc.org args={'databases_yaml': '/data1/greenbab/users/ahunos/apps/llm_configs/plugins/hpc-site/profiles/sites/mskcc-greenbaum/databases.yaml', 'genome': 'hg38', 'out_dir': '/data1/greenbab/users/ahunos/apps/llm_configs/results/20261208_repeat_source_comparison', 'log_dir': '/data1/greenbab/users/ahunos/apps/llm_configs/logs'}
+[2026-12-08 20:59:27] INFO repeatmasker.org version string in registry: GENCODE v47 / RepeatMasker RepLibrary 20140131 / GATK assembly38
+[2026-12-08 20:59:27] INFO input rm.org bed  /data1/greenbab/database/RepeatMaskerDB/repeatmasker_dot_org/hg38/RepLibrary20140131/rmsk_all_repeats_hg38.bed.gz (exists=True)
+[2026-12-08 20:59:27] INFO input rm.org .out /data1/greenbab/database/RepeatMaskerDB/repeatmasker_dot_org/hg38/RepLibrary20140131/hg38.fa.out.gz (exists=True)
+[2026-12-08 20:59:27] INFO input rm.org L1   /data1/greenbab/database/RepeatMaskerDB/repeatmasker_dot_org/hg38/RepLibrary20140131/rmsk_L1_hg38.bed.gz (exists=True)
+[2026-12-08 20:59:27] INFO input UCSC bed    /data1/greenbab/database/RepeatMaskerDB/ucsc/hg38/rmsk_hg38.bed (exists=True)
+[2026-12-08 20:59:27] INFO input UCSC L1     /data1/greenbab/database/RepeatMaskerDB/ucsc/hg38/rmsk_L1_hg38.bed (exists=True)
+[2026-12-08 20:59:27] INFO === Row counts ===
+[2026-12-08 20:59:46] INFO rm.org all-repeats: 5622516 data rows, 10 columns in the first row (/data1/greenbab/database/RepeatMaskerDB/repeatmasker_dot_org/hg38/RepLibrary20140131/rmsk_all_repeats_hg38.bed.gz)
+[2026-12-08 21:00:00] INFO UCSC rmsk: 5683690 data rows, 6 columns in the first row (/data1/greenbab/database/RepeatMaskerDB/ucsc/hg38/rmsk_hg38.bed)
+[2026-12-08 21:00:01] INFO rm.org L1: 978523 data rows, 9 columns in the first row (/data1/greenbab/database/RepeatMaskerDB/repeatmasker_dot_org/hg38/RepLibrary20140131/rmsk_L1_hg38.bed.gz)
+[2026-12-08 21:00:02] INFO UCSC L1: 989683 data rows, 6 columns in the first row (/data1/greenbab/database/RepeatMaskerDB/ucsc/hg38/rmsk_L1_hg38.bed)
+[2026-12-08 21:00:09] INFO rm.org .out: 5622519 lines, 5622516 data records (lines after the 3 header lines with >= 11 fields)
+[2026-12-08 21:00:09] INFO .out header lines: 'SW  perc perc perc  query      position in query           matching       repeat          ' | 'score  div. del. ins.  sequence    begin     end    (left)    repeat         class/family '
+[2026-12-08 21:00:09] INFO === Contigs ===
+[2026-12-08 21:00:10] INFO contigs: rm.org 455, UCSC 711, shared 455
+[2026-12-08 21:00:10] INFO contigs only in rm.org: 0 (0 rows) e.g. []
+[2026-12-08 21:00:10] INFO contigs only in UCSC: 256 (163673 rows) e.g. ['chr10_KN196480v1_fix', 'chr10_KN538365v1_fix', 'chr10_KN538366v1_fix', 'chr10_KN538367v1_fix', 'chr10_KQ090020v1_alt', 'chr10_KQ090021v1_fix', 'chr10_ML143354v1_fix', 'chr10_ML143355v1_fix']
+[2026-12-08 21:00:10] INFO largest per-contig row differences (UCSC minus rm.org): ['chr8_KZ208915v1_fix:+11714', 'chr15_ML143371v1_fix:+9875', 'chr2:-9336', 'chr1:-9255', 'chr15_KN538374v1_fix:+9035', 'chr3:-7707', 'chr6:-6513', 'chr5:-6289', 'chr4:-6266', 'chrX:-5593']
+[2026-12-08 21:00:10] INFO === Exact records (chrom, start, end, strand, name) ===
+[2026-12-08 21:00:29] INFO records: rm.org 5622516, UCSC 5683690, identical in both 4747118 (84.43% of rm.org, 83.52% of UCSC)
+[2026-12-08 21:00:29] INFO only in rm.org: 875398 ; only in UCSC: 936572
+[2026-12-08 21:00:29] INFO duplicate identical records within a file: rm.org 0, UCSC 0
+[2026-12-08 21:00:29] INFO === Same locus, different name or strand (coordinates only) ===
+[2026-12-08 21:00:40] INFO records sharing chrom+start+end: 5023469 (vs 4747118 identical records)
+[2026-12-08 21:00:49] INFO of the first 200000 rm.org-only records, 61478 share a locus with a UCSC-only record; examples (rm.org key | UCSC name,strand,score): [('chr1|38255|39464|+|MLT1F2-int', [('MLT1E1A-int', '+', '3877')]), ('chr1|39464|39623|+|MLT1F2', [('MLT1E1A', '+', '750')]), ('chr1|39924|40294|+|MLT1F2', [('MLT1E1A', '+', '783')]), ('chr1|40628|40729|-|AluSx3', [('AluSz6', '-', '666')]), ('chr1|71740|71829|+|L1MC', [('L1M5', '+', '232')]), ('chr1|73687|73843|+|L1MC', [('L1M5', '+', '425')]), ('chr1|87125|87413|-|AluJr', [('AluJo', '-', '1959')]), ('chr1|90920|91213|+|AluYk2', [('AluY', '+', '2317')]), ('chr1|99117|99397|-|AluSx3', [('AluSg4', '-', '2133')]), ('chr1|116091|116208|-|L1M5', [('L1M4', '-', '228')])]
+[2026-12-08 21:00:53] INFO of the first 20000 rm.org-only records, 84 have a UCSC record with start +-1 and the same name (off-by-one test)
+[2026-12-08 21:00:54] INFO === Scores on identical records ===
+[2026-12-08 21:01:03] INFO identical records with the same score: 3652425 ; different score: 1094693 ; examples [('chr1|67108753|67109046|+|L1P5', '1800', '1892'), ('chr1|41942894|41943205|-|AluY', '2610', '2451'), ('chr1|150994812|150995102|+|AluSg', '2326', '2212'), ('chr1|192937857|192938175|+|AluJb', '2028', '2034'), ('chr1|209715126|209715895|+|L1MC4', '2921', '2883')]
+[2026-12-08 21:01:04] INFO === Repeat names ===
+[2026-12-08 21:01:05] INFO distinct names: rm.org 15475, UCSC 15600, shared 15385
+[2026-12-08 21:01:05] INFO names only in rm.org: 90 (695 rows) top: ['hAT-4b_Ther=235', 'MARE10=81', 'X33a_DNA=69', 'EutTc1-N1=61', 'Charlie7b_Mars=58', 'EuthAT-N1a=51', 'X22_DNA=25', 'X1_LR=15', 'MARE11=13', '(GTTTACTG)n=2', '(GGTTGTT)n=2', '(TGTAGGT)n=2', '(TTTCTAATG)n=2', '(TTTGGG)n=2', '(TTTTTGTG)n=2']
+[2026-12-08 21:01:05] INFO names only in UCSC: 215 (3679 rows) top: ['UCON132b=1233', 'MER113B=562', 'HSATII=561', '6kbHsap=160', 'UCON107=152', 'UCON74=131', 'UCON54=96', 'UCON53=62', 'AmnL2-1=54', 'UCON46=51', 'UCON77=50', 'UCON72=48', 'UCON79=45', 'UCON43=41', 'UCON82=34']
+[2026-12-08 21:01:05] INFO names with more rows in UCSC (UCSC minus rm.org): [('AluJo', 35673), ('AluSx1', 15401), ('AluJb', 15368), ('L2c', 14250), ('MLT1C', 13811), ('AluY', 12945), ('L1M5', 12139), ('AluSq2', 11727), ('AluSz6', 8775), ('AluJr4', 8766), ('L2a', 7900), ('AluSq', 7472), ('L2b', 6855), ('L1ME4a', 5524), ('L1MEd', 5449)]
+[2026-12-08 21:01:05] INFO names with more rows in rm.org: [('L2d2', -52669), ('L2d', -27821), ('AluJr', -25527), ('MLT1C2', -15895), ('FRAM', -12355), ('AluSp', -11655), ('AluSz', -11292), ('MamTip2b', -6724), ('AluYk2', -5680), ('AluSx3', -4756), ('AluYk3', -4729), ('AluSg', -4622), ('AluSg4', -4553), ('Alu', -3252), ('LTR91A', -2424)]
+[2026-12-08 21:01:05] INFO === Class names (class exists only in the rm.org file) ===
+[2026-12-08 21:01:06] INFO rm.org distinct class/family: 66 ; names mapping to more than one class/family: 2 e.g. [('(GAATG)n', {'Satellite', 'Simple_repeat'}), ('(CATTC)n', {'Satellite', 'Simple_repeat'})]
+[2026-12-08 21:01:10] INFO rm.org rows per class: ['SINE=1861482', 'LINE=1609790', 'LTR=763158', 'Simple_repeat=700455', 'DNA=536363', 'Low_complexity=103244', 'LTR?=8525', 'Satellite=7918', 'Unknown=6523', 'Retroposon=5827', 'snRNA=4537', 'DNA?=4383', 'tRNA=2066', 'scRNA=1931', 'rRNA=1861', 'RC=1822', 'srpRNA=1428', 'RNA=762', 'RC?=435', 'SINE?=6']
+[2026-12-08 21:01:10] INFO UCSC rows per class (class looked up by repeat name in rm.org; first class if ambiguous): ['SINE=1910598', 'LINE=1614427', 'LTR=770394', 'Simple_repeat=724240', 'DNA=511509', 'Low_complexity=106053', 'Satellite=8558', 'Retroposon=5974', 'LTR?=5842', 'snRNA=4680', 'Unknown=4169', 'UNMAPPED=3679', 'DNA?=3260', 'tRNA=2157', 'rRNA=1953', 'RC=1815', 'srpRNA=1745', 'scRNA=1484', 'RNA=727', 'RC?=421']
+[2026-12-08 21:01:10] INFO UCSC rows whose name has no class in rm.org: 3679 across 215 names, top: ['UCON132b=1233', 'MER113B=562', 'HSATII=561', '6kbHsap=160', 'UCON107=152', 'UCON74=131', 'UCON54=96', 'UCON53=62', 'AmnL2-1=54', 'UCON46=51', 'UCON77=50', 'UCON72=48', 'UCON79=45', 'UCON43=41', 'UCON82=34']
+[2026-12-08 21:01:10] INFO === L1 subsets ===
+[2026-12-08 21:01:13] INFO L1 rows: rm.org 978523, UCSC 989683, identical 758710, only rm.org 219813, only UCSC 230973
+[2026-12-08 21:01:14] INFO rm.org all-repeats rows with class LINE/L1*: 978710 (vs rm.org L1 bed 978523)
+[2026-12-08 21:01:30] INFO L1 names only in UCSC L1 file: [] ; only in rm.org L1 file: ['HAL1=21741', 'HAL1ME=7554', 'HAL1b=4461', 'HAL1M8=2273', 'X9_LINE=670']
+[2026-12-08 21:01:30] INFO === Library version: what the files themselves say ===
+[2026-12-08 21:01:30] INFO rm.org: version string in registry/path = GENCODE v47 / RepeatMasker RepLibrary 20140131 / GATK assembly38 ; the .out header has no version line (see header lines above)
+[2026-12-08 21:01:30] INFO UCSC: the BED files carry no version, date or program line; version is NOT recoverable from them
+[2026-12-08 21:01:30] INFO === Summary hg38 ===
+[2026-12-08 21:01:30] INFO   rows_rm_all = 5622516
+[2026-12-08 21:01:30] INFO   rows_ucsc = 5683690
+[2026-12-08 21:01:30] INFO   rows_rm_L1 = 978523
+[2026-12-08 21:01:30] INFO   rows_ucsc_L1 = 989683
+[2026-12-08 21:01:30] INFO   rows_rm_out = 5622516
+[2026-12-08 21:01:30] INFO   contigs_rm = 455
+[2026-12-08 21:01:30] INFO   contigs_ucsc = 711
+[2026-12-08 21:01:30] INFO   contigs_only_rm = 0
+[2026-12-08 21:01:30] INFO   contigs_only_ucsc = 256
+[2026-12-08 21:01:30] INFO   records_identical = 4747118
+[2026-12-08 21:01:30] INFO   records_only_rm = 875398
+[2026-12-08 21:01:30] INFO   records_only_ucsc = 936572
+[2026-12-08 21:01:30] INFO   score_same = 3652425
+[2026-12-08 21:01:30] INFO   score_diff = 1094693
+[2026-12-08 21:01:30] INFO   names_rm = 15475
+[2026-12-08 21:01:30] INFO   names_ucsc = 15600
+[2026-12-08 21:01:30] INFO   names_only_rm = 90
+[2026-12-08 21:01:30] INFO   names_only_ucsc = 215
+[2026-12-08 21:01:30] INFO === Footer: runtime 122.9 s ===
+[2026-12-08 21:01:30] INFO === DONE: compare_repeat_sources.py hg38 completed successfully ===
+[2026-12-08 21:01:34] INFO === Session ===
+[2026-12-08 21:01:34] INFO version=0.1.0 python=3.10.14 host=isca042.mskcc.org args={'databases_yaml': '/data1/greenbab/users/ahunos/apps/llm_configs/plugins/hpc-site/profiles/sites/mskcc-greenbaum/databases.yaml', 'genome': 'mm10', 'out_dir': '/data1/greenbab/users/ahunos/apps/llm_configs/results/20261208_repeat_source_comparison', 'log_dir': '/data1/greenbab/users/ahunos/apps/llm_configs/logs'}
+[2026-12-08 21:01:34] INFO repeatmasker.org version string in registry: GENCODE vM25 / RepeatMasker rmsk405 (RepLibrary 20140131)
+[2026-12-08 21:01:34] INFO input rm.org bed  /data1/greenbab/database/RepeatMaskerDB/repeatmasker_dot_org/mm10/rmsk405_20140131/rmsk_all_repeats_mm10.bed.gz (exists=True)
+[2026-12-08 21:01:34] INFO input rm.org .out /data1/greenbab/database/RepeatMaskerDB/repeatmasker_dot_org/mm10/rmsk405_20140131/mm10.fa.out.gz (exists=True)
+[2026-12-08 21:01:34] INFO input rm.org L1   /data1/greenbab/database/RepeatMaskerDB/repeatmasker_dot_org/mm10/rmsk405_20140131/rmsk_L1_mm10.bed.gz (exists=True)
+[2026-12-08 21:01:34] INFO input UCSC bed    /data1/greenbab/database/RepeatMaskerDB/ucsc/mm10/rmsk_mm10.bed (exists=True)
+[2026-12-08 21:01:34] INFO input UCSC L1     /data1/greenbab/database/RepeatMaskerDB/ucsc/mm10/rmsk_L1_mm10.bed (exists=True)
+[2026-12-08 21:01:34] INFO === Row counts ===
+[2026-12-08 21:01:48] INFO rm.org all-repeats: 5294587 data rows, 10 columns in the first row (/data1/greenbab/database/RepeatMaskerDB/repeatmasker_dot_org/mm10/rmsk405_20140131/rmsk_all_repeats_mm10.bed.gz)
+[2026-12-08 21:01:59] INFO UCSC rmsk: 5333739 data rows, 6 columns in the first row (/data1/greenbab/database/RepeatMaskerDB/ucsc/mm10/rmsk_mm10.bed)
+[2026-12-08 21:02:04] INFO rm.org L1: 883614 data rows, 9 columns in the first row (/data1/greenbab/database/RepeatMaskerDB/repeatmasker_dot_org/mm10/rmsk405_20140131/rmsk_L1_mm10.bed.gz)
+[2026-12-08 21:02:04] INFO UCSC L1: 562954 data rows, 6 columns in the first row (/data1/greenbab/database/RepeatMaskerDB/ucsc/mm10/rmsk_L1_mm10.bed)
+[2026-12-08 21:02:11] INFO rm.org .out: 5294590 lines, 5294587 data records (lines after the 3 header lines with >= 11 fields)
+[2026-12-08 21:02:11] INFO .out header lines: 'SW  perc perc perc  query      position in query           matching       repeat          ' | 'score  div. del. ins.  sequence    begin     end    (left)    repeat         class/family '
+[2026-12-08 21:02:11] INFO === Contigs ===
+[2026-12-08 21:02:12] INFO contigs: rm.org 66, UCSC 239, shared 66
+[2026-12-08 21:02:12] INFO contigs only in rm.org: 0 (0 rows) e.g. []
+[2026-12-08 21:02:12] INFO contigs only in UCSC: 173 (186003 rows) e.g. ['chr10_GL456015_alt', 'chr10_KQ030491_fix', 'chr10_KZ289071_fix', 'chr10_KZ289072_fix', 'chr11_GL455998_alt', 'chr11_GL456016_alt', 'chr11_GL456060_alt', 'chr11_JH584265_alt']
+[2026-12-08 21:02:12] INFO largest per-contig row differences (UCSC minus rm.org): ['chr6_GL456054_alt:+11755', 'chr17_JH584266_alt:+10444', 'chr1:-10315', 'chr2:-10095', 'chr4:-9682', 'chr17_JH584328_alt:+9517', 'chr11:-9489', 'chr7:-8855', 'chr5:-8594', 'chr11_JH584265_alt:+8450']
+[2026-12-08 21:02:12] INFO === Exact records (chrom, start, end, strand, name) ===
+[2026-12-08 21:02:31] INFO records: rm.org 5294587, UCSC 5333739, identical in both 3098981 (58.53% of rm.org, 58.10% of UCSC)
+[2026-12-08 21:02:31] INFO only in rm.org: 2195606 ; only in UCSC: 2234758
+[2026-12-08 21:02:32] INFO duplicate identical records within a file: rm.org 0, UCSC 0
+[2026-12-08 21:02:32] INFO === Same locus, different name or strand (coordinates only) ===
+[2026-12-08 21:02:41] INFO records sharing chrom+start+end: 3534802 (vs 3098981 identical records)
+[2026-12-08 21:02:51] INFO of the first 200000 rm.org-only records, 39933 share a locus with a UCSC-only record; examples (rm.org key | UCSC name,strand,score): [('chr1|3004206|3004270|+|(ACAA)n', [('(CAAA)n', '+', '376')]), ('chr1|3006790|3006841|+|A-rich', [('(A)n', '+', '312')]), ('chr1|3025823|3026771|+|L1MdV_I', [('L1Md_F2', '+', '6275')]), ('chr1|3037726|3043047|+|L1MdGf_II', [('L1Md_A', '+', '34226')]), ('chr1|3044516|3044626|+|(CTT)n', [('(TTC)n', '+', '969')]), ('chr1|3050954|3051003|+|(AC)n', [('(CA)n', '+', '441')]), ('chr1|3062123|3062168|+|(ATAC)n', [('(CATA)n', '+', '405')]), ('chr1|3063323|3063370|+|(ATTT)n', [('(TTTA)n', '+', '423')]), ('chr1|3063815|3064028|+|Charlie2a', [('Charlie2b', '+', '274')]), ('chr1|3072403|3072444|+|(ACACACAGC)n', [('(CA)n', '+', '249')])]
+[2026-12-08 21:02:54] INFO of the first 20000 rm.org-only records, 119 have a UCSC record with start +-1 and the same name (off-by-one test)
+[2026-12-08 21:02:55] INFO === Scores on identical records ===
+[2026-12-08 21:03:03] INFO identical records with the same score: 2148016 ; different score: 950965 ; examples [('chr1|67108752|67108881|+|RLTR17B_Mm', '241', '239'), ('chr1|8386825|8389555|-|Lx2', '8845', '8310'), ('chr1|59768761|59768834|-|ID4_', '269', '247'), ('chr1|73400118|73400501|+|MTE2b', '1515', '1626'), ('chr1|74448804|74448917|+|HAL1', '230', '253')]
+[2026-12-08 21:03:03] INFO === Repeat names ===
+[2026-12-08 21:03:05] INFO distinct names: rm.org 18538, UCSC 4261, shared 4073
+[2026-12-08 21:03:05] INFO names only in rm.org: 14465 (55079 rows) top: ['UCON71_Crp=278', '(TATTAA)n=165', '(TTAATA)n=164', '(AATTAT)n=162', '(ATAATAT)n=160', 'X9b_DNA=126', '(AATTTA)n=124', 'hAT-16_Crp=122', 'UCON80_AMi=120', 'ERVB4_3-I_MM=117', '(TTATATT)n=113', '(TCTATA)n=96', 'Chompy-7_Croc=94', 'LTR53-int=94', '(AACAAT)n=93']
+[2026-12-08 21:03:05] INFO names only in UCSC: 188 (536548 rows) top: ['AT_rich=228756', 'L1Md_F2=64898', 'T-rich=29482', 'L1_Mus1=27252', 'CT-rich=25339', 'L1Md_T=23688', 'L1_Mus2=21079', 'C-rich=17403', 'L1Md_A=16844', 'L1Md_F3=16146', 'L1_Mus4=11880', 'GC_rich=8072', 'L1VL4=6091', 'L1_Mm=5429', 'Tigger7=5206']
+[2026-12-08 21:03:05] INFO names with more rows in UCSC (UCSC minus rm.org): [('AT_rich', 228756), ('(CA)n', 94415), ('(TG)n', 69158), ('L1Md_F2', 64898), ('L1_Mus3', 48384), ('T-rich', 29482), ('L1_Mus1', 27252), ('(TA)n', 26013), ('(CAAA)n', 25759), ('CT-rich', 25339), ('(GA)n', 24334), ('L1Md_T', 23688), ('L1_Mus2', 21079), ('(CAAAA)n', 19450), ('C-rich', 17403)]
+[2026-12-08 21:03:05] INFO names with more rows in rm.org: [('(AC)n', -89022), ('(GT)n', -63689), ('A-rich', -61540), ('(T)n', -39996), ('(AT)n', -39414), ('(AG)n', -23089), ('(CT)n', -21612), ('GA-rich', -20684), ('L1Lx_I', -18249), ('(AAAC)n', -17989), ('L1MdF_IV', -16701), ('L1MdF_V', -16495), ('L1MdFanc_II', -14502), ('(A)n', -13888), ('L1Lx_III', -13796)]
+[2026-12-08 21:03:05] INFO === Class names (class exists only in the rm.org file) ===
+[2026-12-08 21:03:06] INFO rm.org distinct class/family: 67 ; names mapping to more than one class/family: 0 e.g. []
+[2026-12-08 21:03:10] INFO rm.org rows per class: ['SINE=1538620', 'Simple_repeat=1370612', 'LTR=987784', 'LINE=980379', 'DNA=167028', 'Low_complexity=158601', 'Satellite=38113', 'Other=19096', 'Unknown=11640', 'scRNA=8432', 'tRNA=4732', 'snRNA=3014', 'DNA?=1966', 'rRNA=1562', 'LTR?=1358', 'RNA=694', 'srpRNA=471', 'RC=341', 'RC?=73', 'SINE?=71']
+[2026-12-08 21:03:10] INFO UCSC rows per class (class looked up by repeat name in rm.org; first class if ambiguous): ['SINE=1600329', 'Simple_repeat=1060224', 'LTR=1002987', 'LINE=810830', 'UNMAPPED=536548', 'DNA=152414', 'Low_complexity=80307', 'Satellite=38186', 'Other=20015', 'Unknown=9499', 'scRNA=8656', 'tRNA=4963', 'snRNA=3133', 'rRNA=1608', 'DNA?=1465', 'LTR?=970', 'RNA=712', 'srpRNA=468', 'RC=348', 'RC?=77']
+[2026-12-08 21:03:10] INFO UCSC rows whose name has no class in rm.org: 536548 across 188 names, top: ['AT_rich=228756', 'L1Md_F2=64898', 'T-rich=29482', 'L1_Mus1=27252', 'CT-rich=25339', 'L1Md_T=23688', 'L1_Mus2=21079', 'C-rich=17403', 'L1Md_A=16844', 'L1Md_F3=16146', 'L1_Mus4=11880', 'GC_rich=8072', 'L1VL4=6091', 'L1_Mm=5429', 'Tigger7=5206']
+[2026-12-08 21:03:10] INFO === L1 subsets ===
+[2026-12-08 21:03:12] INFO L1 rows: rm.org 883614, UCSC 562954, identical 197194, only rm.org 686420, only UCSC 365760
+[2026-12-08 21:03:13] INFO rm.org all-repeats rows with class LINE/L1*: 883659 (vs rm.org L1 bed 883614)
+[2026-12-08 21:03:26] INFO L1 names only in UCSC L1 file: ['L1Md_F2=64898', 'L1_Mus1=27252', 'L1Md_T=23688', 'L1_Mus2=21079', 'L1Md_A=16844', 'L1Md_F3=16146', 'L1_Mus4=11880', 'L1VL4=6091', 'L1_Mm=5429', 'L1VL2=4697'] ; only in rm.org L1 file: ['Lx9=49294', 'Lx8=49252', 'Lx7=40215', 'Lx8b=24385', 'Lx2=18463', 'Lx6=18250', 'Lx5c=16775', 'Lx5=16460', 'Lx=16026', 'Lx3_Mus=12327']
+[2026-12-08 21:03:26] INFO === Library version: what the files themselves say ===
+[2026-12-08 21:03:26] INFO rm.org: version string in registry/path = GENCODE vM25 / RepeatMasker rmsk405 (RepLibrary 20140131) ; the .out header has no version line (see header lines above)
+[2026-12-08 21:03:26] INFO UCSC: the BED files carry no version, date or program line; version is NOT recoverable from them
+[2026-12-08 21:03:26] INFO === Summary mm10 ===
+[2026-12-08 21:03:26] INFO   rows_rm_all = 5294587
+[2026-12-08 21:03:26] INFO   rows_ucsc = 5333739
+[2026-12-08 21:03:26] INFO   rows_rm_L1 = 883614
+[2026-12-08 21:03:26] INFO   rows_ucsc_L1 = 562954
+[2026-12-08 21:03:26] INFO   rows_rm_out = 5294587
+[2026-12-08 21:03:26] INFO   contigs_rm = 66
+[2026-12-08 21:03:26] INFO   contigs_ucsc = 239
+[2026-12-08 21:03:26] INFO   contigs_only_rm = 0
+[2026-12-08 21:03:26] INFO   contigs_only_ucsc = 173
+[2026-12-08 21:03:26] INFO   records_identical = 3098981
+[2026-12-08 21:03:26] INFO   records_only_rm = 2195606
+[2026-12-08 21:03:26] INFO   records_only_ucsc = 2234758
+[2026-12-08 21:03:26] INFO   score_same = 2148016
+[2026-12-08 21:03:26] INFO   score_diff = 950965
+[2026-12-08 21:03:26] INFO   names_rm = 18538
+[2026-12-08 21:03:26] INFO   names_ucsc = 4261
+[2026-12-08 21:03:26] INFO   names_only_rm = 14465
+[2026-12-08 21:03:26] INFO   names_only_ucsc = 188
+[2026-12-08 21:03:26] INFO === Footer: runtime 112.2 s ===
+[2026-12-08 21:03:26] INFO === DONE: compare_repeat_sources.py mm10 completed successfully ===
