@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Review and commit the uncommitted bio-guardrails fail-closed helper + tests (test_fail_closed.sh); decide the no-backend case (warn and pass vs block)
+next_action: No queued work; optionally run `which jq python3` inside the sclaude container to confirm the no-backend case cannot occur there
 blockers: none
 updated: 2026-12-08
 shared_copy: none
@@ -30,9 +30,17 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 
 ## Decisions
 
+- 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 - 2026-09-03 · `cleanupPeriodDays` set to 36500 · because Claude Code transcripts were silently expiring after 30 days on the built-in default · by Samuel
 
 ## Log
+
+### 2026-12-08 20:40 · Claude Sonnet 5.5 · Decided the no-backend case: keep warn-and-pass (no code change)
+- **Done:** Recorded the decision under Decisions. No hook or test changed; tests/test_fail_closed.sh already pins warn-and-pass (exit 0 plus a JSON_BACKEND warning) for the four blocking hooks.
+- **Key paths:** /data1/greenbab/users/ahunos/apps/llm_configs/PROGRESS.md
+- **Commands that worked:** which jq python3 (here: miniforge3/envs/r-env/bin/jq 1.8.1, miniforge3/bin/python3 3.10.14); this session is not inside the sclaude container (APPTAINER_CONTAINER unset), so the container was not checked.
+- **Known issues / blockers:** If both tools were ever missing, the hooks only warn on stderr and guard nothing. Not verified for the sclaude container or other compute nodes.
+- **Exact next steps:** 1. Optional: run `which jq python3` inside the sclaude container; if neither exists, revisit the decision. 2. Otherwise none queued.
 
 ### 2026-12-08 20:10 · Claude Sonnet 5.5 · Implemented Fable's two recommendations (uncommitted)
 - **Done:** Fable's read-only review recommended: (1) fail closed in the three blocking PreToolUse hooks only, via one shared helper; (2) do NOT widen build-name detection (a replay of 12,587 real commands showed 4 extra matches, all false positives, no real cross-build misses). Implemented (1): `json_require_input <json> <hook>` appended to plugins/bio-guardrails/hooks/lib/json.sh (empty input ok; must parse as a JSON object; BIO_GUARDRAILS_FAIL_OPEN=1 escape hatch), called right after `INPUT=$(cat)` in block-dangerous-commands.sh, block-raw-data-writes.sh and enforce-genome-tag.sh, and replacing the inline check in validate-reference-genome.sh (which no longer false-blocks valid JSON lacking tool_name). The five PostToolUse hooks and mosdepth-scope-warning stay fail-open on purpose (advisory; a PostToolUse exit 2 cannot undo the call). Implemented (2) as tests only: two "documented limit" rows in tests/test_genome_allowlist.sh (bare `mm10` token with no / _ . after it is not detected). New tests/test_fail_closed.sh (45 cases per backend, auto/jq/python3): 4 blockers x 9 cases, the three original fail-open repros, lone surrogate, and the no-backend limit. Results: test_fail_closed 45/45 x3, test_genome_allowlist 64/64 x3, test_hooks 42/42 x3. On the HEAD hooks 20-22 of the new cases fail per backend, so they test the change.
