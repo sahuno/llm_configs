@@ -1,0 +1,16 @@
+[2026-12-08 20:47:40] === Session ===
+[2026-12-08 20:47:40] host=isca030.mskcc.org job=17856790 bgzip=bgzip (htslib) 1.20 tabix=tabix (htslib) 1.20
+[2026-12-08 20:47:40] src=/data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.bed out=/data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.sorted.bed.gz
+[2026-12-08 20:47:40] === Load ===
+[2026-12-08 20:47:40] header ok: starts with #
+[2026-12-08 20:47:41] data rows in: 5320771
+[2026-12-08 20:47:41] === Sort (LC_ALL=C, chrom col 6, start col 7, end col 8) + bgzip ===
+[2026-12-08 20:48:15] wrote /data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.sorted.bed.gz (142880146 bytes)
+[2026-12-08 20:48:15] === Index (tabix: seq=6 begin=7 end=8, 0-based half-open, comment #) ===
+[2026-12-08 20:48:18] wrote /data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.sorted.bed.gz.tbi (509317 bytes)
+[2026-12-08 20:48:18] === Verify ===
+[2026-12-08 20:48:21] data rows out: 5320771 (in: 5320771)
+[2026-12-08 20:48:21] contigs in index: 61
+[2026-12-08 20:48:24] chr1 rows via tabix: 377297 ; via awk on source: 377297
+[2026-12-08 20:48:25] sha256: a0e7174536250fa27c833878b19220fc75ff8c2954e31b9cd488ae9f0831c2da  /data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.sorted.bed.gz
+[2026-12-08 20:48:25] === DONE: index_mm39_rmsk.sbatch completed successfully ===

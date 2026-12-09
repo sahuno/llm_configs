@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Commit and push the mm39 repMaskerUCSC entry in databases.yaml; optionally sort, bgzip and tabix-index the mm39 UCSC rmsk file
+next_action: Commit the contig-count correction and logs/index_mm39_rmsk.*; register the sorted mm39 rmsk copy in databases.yaml if wanted; decide which other unlisted repeat files to register
 blockers: none
 updated: 2026-12-08
 shared_copy: none
@@ -35,11 +35,18 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 
 ## Log
 
-### 2026-12-08 21:10 · Claude Sonnet 5.5 · Added the existing mm39 RepeatMasker file to databases.yaml (uncommitted)
+### 2026-12-08 20:47 · Claude Sonnet 5.5 · Pushed the mm39 rmsk registry entry; started indexing; surveyed repeat folders for gaps (indexing done)
+- **Done:** Pushed 4da81d9 (databases.yaml `repMaskerUCSC` + `repMaskerUCSC_sha256` for mm39, and the ledger) to origin/main. Submitted SLURM job 17856790 (componc_cpu) to sort, bgzip and tabix-index the mm39 UCSC rmsk dump into NEW files mm39_repeatMasker_UCSC.sorted.bed.gz and .tbi next to the original (original untouched; script refuses to overwrite; checks row count in/out, header, contig count and chr1 count vs awk). Source has 5,320,771 data rows. Surveyed repeat folders against databases.yaml (read-only): ucsc/hg38 has rmsk_hg38.sorted.bed.gz + .tbi, rmsk_L1_hg38.bed, simpleRepeat.txt.gz, hg38repeatmasker.fa (none registered); ucsc/mm10 has rmsk_mm10.bed, rmsk_L1_mm10.bed and L1/ per-subfamily .txt files (none registered); ucsc/t2t has only hub_3671779_t2tRepeatMasker.gz (1.8 GB hub download, no BED); DFAM/dfam39_full.*.h5.gz (~22 GB, not registered); repeatmasker_dot_org hg38 and mm10 L1 beds exist but only the all-repeats files are registered. The T2T registry tandem_rep entry is still empty.
+- **Key paths:** logs/index_mm39_rmsk.sbatch; logs/index_mm39_rmsk_17856790.log; /data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.sorted.bed.gz (+ .tbi when done; a .partial.<jobid> file exists while it runs); plugins/hpc-site/profiles/sites/mskcc-greenbaum/databases.yaml
+- **Commands that worked:** sbatch logs/index_mm39_rmsk.sbatch; squeue -j 17856790; htslib 1.20 at /data1/greenbab/users/ahunos/apps/htslib-1.20 (bgzip, tabix)
+- **Known issues / blockers:** RESULT (job 17856790 COMPLETED in 45 s, 1.3 GB peak): rows in 5,320,771 = rows out; header unchanged; 61 contigs in the index; chr1 377,297 rows via tabix = awk on source; sorted.bed.gz 142,880,146 bytes (sha256 a0e71745...f0831c2da), .tbi 509,317 bytes; log ends with DONE. Correction: the earlier '62 distinct contigs' in databases.yaml and the 4da81d9 commit message counted the header's genoName; the true count is 61, fixed in databases.yaml (uncommitted). The ucsc and repeatmasker_dot_org copies for hg38 and mm10 were not compared with each other. DFAM files and ucsc/mm10/L1 were only listed, not opened. The bio-guardrails genome hook blocks chained commands naming two builds, so the folder survey was run one command per folder.
+- **Exact next steps:** 1. Commit the contig-count fix and logs/index_mm39_rmsk.*. 2. Optionally add the sorted file to databases.yaml under mm39 as a new key (path + sha256 above). 3. Ask which other unlisted files to register (ucsc/hg38 indexed rmsk, L1 beds, simpleRepeat) and whether to build a T2T RepeatMasker BED from the hub download.
+
+### 2026-12-08 20:44 · Claude Sonnet 5.5 · Added the existing mm39 RepeatMasker file to databases.yaml (uncommitted)
 - **Done:** A project flagged that mm39 has no RepeatMasker entry. databases.yaml indeed had none, but /data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.bed exists (465 MB, 5,320,772 lines, created 2025-08-15). Added `repMaskerUCSC` and `repMaskerUCSC_sha256` (b015f2bd...59dbce, computed 2026-12-08) under mm39 with a comment on the layout. Deliberately NOT stored under `repMaskerBed`: it is the raw UCSC rmsk table dump (17 columns, `#bin` header, chrom in column 6, start/end 7/8, strand 10, repName 11, repClass 12, repFamily 13), not the mm10-style layout.
 - **Key paths:** plugins/hpc-site/profiles/sites/mskcc-greenbaum/databases.yaml; /data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.bed
 - **Commands that worked:** sha256sum on the file (2 s); python3 -c yaml.safe_load check that the new path exists
-- **Known issues / blockers:** Not checked: sort order, RepeatMasker library version behind the UCSC table (not recorded; do not assume it matches mm10 rmsk405 20140131), and the sibling ucsc/hg38, ucsc/mm10, ucsc/t2t folders (not opened). 62 distinct contigs including non-standard. No tabix index.
+- **Known issues / blockers:** Not checked: sort order, RepeatMasker library version behind the UCSC table (not recorded; do not assume it matches mm10 rmsk405 20140131), and the sibling ucsc/hg38, ucsc/mm10, ucsc/t2t folders (not opened). 61 contigs including non-standard (an earlier count of 62 wrongly included the header's genoName). No tabix index.
 - **Exact next steps:** 1. Commit and push the databases.yaml change. 2. Optional: sort, bgzip and tabix-index the mm39 file into a derived path (do not modify the original). 3. Optional: check the other ucsc/ folders for registry gaps.
 
 ### 2026-12-08 20:40 · Claude Sonnet 5.5 · Decided the no-backend case: keep warn-and-pass (no code change)
