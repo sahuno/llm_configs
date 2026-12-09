@@ -14,6 +14,23 @@
 # literal \\ is one backslash.
 
 set -uo pipefail
+
+# Run the whole file once per JSON backend: auto (jq, with python3 fallback),
+# jq forced, python3 forced. hooks/lib/json.sh reads JSON_BACKEND.
+if [ -z "${_ALLOWLIST_INNER:-}" ]; then
+  rc=0
+  for b in auto jq python3; do
+    case "$b" in
+      jq)      command -v jq >/dev/null 2>&1      || { echo "(skip backend jq: not installed)"; continue; } ;;
+      python3) command -v python3 >/dev/null 2>&1 || { echo "(skip backend python3: not installed)"; continue; } ;;
+    esac
+    echo "################ JSON backend: $b ################"
+    if [ "$b" = auto ]; then _ALLOWLIST_INNER=1 env -u JSON_BACKEND bash "$0"
+    else _ALLOWLIST_INNER=1 JSON_BACKEND="$b" bash "$0"; fi || rc=1
+  done
+  exit $rc
+fi
+BACKEND="${JSON_BACKEND:-auto}"
 HOOKS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../hooks" && pwd)"
 HOOK=validate-reference-genome.sh
 PASS=0; FAIL=0; FAILED_NAMES=()
@@ -100,6 +117,19 @@ rm -rf "$T"
 
 echo "=== DOCUMENTED: same-species mix under an allowlisted verb is skipped ==="
 check 0 "grep over same-species builds"             "$(bash_cmd 'grep -c x a.mm10.bed b.mm39.bed')"
+
+echo "=== INPUT ROBUSTNESS: a lone surrogate must not make the hook fail open ==="
+# \ud800 is legal JSON that jq 1.8 rejects. Before the fix the command came out
+# empty and the hook exited 0 even for a cross-species merge.
+check 2 "cross-species merge + lone surrogate"      "$(bash_cmd 'samtools merge o.bam a.mm10.bam b.hg38.bam # \ud800')"
+check 2 "same-species mix + lone surrogate"         "$(bash_cmd 'samtools merge o.bam a.hg38.bam b.hg19.bam # \ud800')"
+# A harmless command with a surrogate: backends that can parse it allow it. jq
+# forced cannot parse it, so it fails CLOSED (blocked), never open.
+if [ "$BACKEND" = jq ]; then want_benign=2; else want_benign=0; fi
+check "$want_benign" "benign command + lone surrogate ($BACKEND)" "$(bash_cmd 'samtools sort a.hg38.bam # \ud800')"
+check 2 "unparseable input is blocked, not passed"  'this is not json'
+check 2 "truncated JSON is blocked, not passed"     '{"tool_name":"Bash","tool_input":{"command":"samtools merge a.mm10.bam b.hg38.bam"'
+check 0 "empty input still exits 0"                 ''
 
 echo "=== UNCHANGED: single build / same-species conversions still behave ==="
 check 0 "single build, normal command"              "$(bash_cmd 'samtools sort a.hg38.bam')"

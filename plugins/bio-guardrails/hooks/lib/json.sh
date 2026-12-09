@@ -9,13 +9,24 @@
 # confidence. This prefers jq, falls back to python3, and if neither exists
 # says so loudly instead of pretending to work.
 
-if command -v jq >/dev/null 2>&1; then
-  _JSON_BACKEND="jq"
-elif command -v python3 >/dev/null 2>&1; then
-  _JSON_BACKEND="python3"
-else
-  _JSON_BACKEND=""
-fi
+# Backend choice. JSON_BACKEND=jq|python3 forces one (used by the tests to
+# exercise both paths); a forced backend that is not installed, or an unknown
+# value, leaves no backend, and json_backend_check then says so loudly. Unset =
+# auto: jq if present, else python3.
+case "${JSON_BACKEND:-}" in
+  "")
+    if command -v jq >/dev/null 2>&1; then
+      _JSON_BACKEND="jq"
+    elif command -v python3 >/dev/null 2>&1; then
+      _JSON_BACKEND="python3"
+    else
+      _JSON_BACKEND=""
+    fi ;;
+  jq)      command -v jq >/dev/null 2>&1      && _JSON_BACKEND="jq"      || _JSON_BACKEND="" ;;
+  python3) command -v python3 >/dev/null 2>&1 && _JSON_BACKEND="python3" || _JSON_BACKEND="" ;;
+  *)       echo "bio-guardrails: unknown JSON_BACKEND='${JSON_BACKEND}' (use jq or python3)." >&2
+           _JSON_BACKEND="" ;;
+esac
 
 # Emit a loud warning when no JSON backend is available. Call once per hook,
 # before any json_get. Returns 1 so callers can exit 0 without pretending the
@@ -37,12 +48,31 @@ json_get() {
   [ $# -eq 0 ] && return 0
 
   if [ "$_JSON_BACKEND" = "jq" ]; then
-    local expr="" p
+    local expr="" p out rc
     for p in "$@"; do expr="${expr}.${p} // "; done
     expr="${expr}empty"
-    printf '%s' "$json" | jq -r "$expr" 2>/dev/null
+    out=$(printf '%s' "$json" | jq -r "$expr" 2>/dev/null); rc=$?
+    # jq 1.8 rejects a lone surrogate escape (e.g. "\ud800"), which is legal
+    # JSON. It used to leave the field empty, and every hook then took its
+    # `[ -z "$X" ] && exit 0` early-out: the command went unchecked. On a jq
+    # failure, retry with python3 (tolerant below) unless jq was forced.
+    if [ "$rc" -ne 0 ] && [ -z "${JSON_BACKEND:-}" ] && command -v python3 >/dev/null 2>&1; then
+      _json_get_python "$json" "$@"
+      return 0
+    fi
+    [ -n "$out" ] && printf '%s\n' "$out"
+    return 0
   else
-    printf '%s' "$json" | python3 -c '
+    _json_get_python "$json" "$@"
+  fi
+}
+
+# python3 implementation of json_get. Output is written as UTF-8 with
+# errors="replace", so a lone surrogate prints as "?" instead of raising
+# UnicodeEncodeError (which, with stderr discarded, also meant an empty field).
+_json_get_python() {
+  local json="$1"; shift
+  printf '%s' "$json" | python3 -c '
 import json, sys
 try:
     doc = json.load(sys.stdin)
@@ -56,8 +86,8 @@ for path in sys.argv[1:]:
             break
     if cur is None or cur == "":
         continue
-    print(cur if isinstance(cur, str) else json.dumps(cur))
+    text = cur if isinstance(cur, str) else json.dumps(cur)
+    sys.stdout.buffer.write((text + "\n").encode("utf-8", "replace"))
     break
 ' "$@" 2>/dev/null
-  fi
 }
