@@ -55,7 +55,18 @@ reference_genomes:
                     # WHICH TO USE: default to repeatmasker.org (above), including its L1 bed (the UCSC L1 bed is missing Lx*):
                     # it is the only source with class/family and divergence columns. Use this UCSC set when you need
                     # alt/fix contigs or must match UCSC browser tracks. Do not mix the two within one analysis.
-                    # Library version of this UCSC set is NOT recorded and could not be recovered from the files.
+                    # VERSIONS (looked up 2026-12-08; the files themselves carry no version line):
+                    #   UCSC mm10 rmsk: the track page (hgTrackUi?db=mm10&g=rmsk, 'last updated 2021-04-08') states NO
+                    #   program or library version. The mm10 bigZips README (hgdownload.soe.ucsc.edu/goldenPath/mm10/bigZips/
+                    #   README.txt) says for chromOut: RepeatMasker open-3-3-0 (April 26 2011), library RELEASE 20110920, run
+                    #   with -s; and for mm10.fa.out.gz / .align.gz only '2012-02-06 version of RepeatMasker' (no program
+                    #   number or library). That is the best available evidence but it does not prove what built the
+                    #   registered rmsk table (UCSC rmsk.txt.gz dated 2021-04-09; the reason for the 2021 update is not
+                    #   stated), so treat the UCSC mm10 version as 'RepeatMasker open-3.3.0 / library 20110920, unconfirmed'.
+                    #   repeatmasker.org set above: RepeatMasker open-4.0.5 with Repeat Library 20140131 (release
+                    #   rmsk4.0.5_rb20140131 on repeatmasker.org/species/mm.html; matches this lab's rmsk405_20140131
+                    #   folder; the .out header has no version line). The 2011 vs 2014 library gap fits the different
+                    #   repeat-name vocabularies recorded above, but the cause was not tested.
                     # 6 columns (chrom start end repName score strand), NO '#' header, NO class/family column, unsorted, not indexed.
                     repMaskerUCSC: /data1/greenbab/database/RepeatMaskerDB/ucsc/mm10/rmsk_mm10.bed   # 5,333,739 rows
                     repMaskerUCSC_sha256: "ce51c3539fd8f65cfefb4052412b71d51b6a7e09e48978ae7f4e3b091c375b09"
@@ -73,7 +84,13 @@ reference_genomes:
                     # UCSC rmsk table dump, NOT the mm10-style repMaskerBed layout: 17 columns, '#bin' header,
                     # chrom in column 6 (genoName), start/end in 7/8, strand 10, repName 11, repClass 12,
                     # repFamily 13. Uncompressed, no tabix index, sort order not verified, 61 contigs incl. non-standard.
-                    # RepeatMasker library version not recorded; do not assume it matches mm10 (rmsk405 20140131).
+                    # VERSION (looked up 2026-12-08; the file itself carries no version line): the UCSC mm39 bigZips
+                    # README (hgdownload.soe.ucsc.edu/goldenPath/mm39/bigZips/README.txt) says mm39.fa.out.gz was made with
+                    # RepeatMasker open-4-0-8 (dev build 1.332, Feb 01 2017), -s, library 'Dfam_Consensus RELEASE 20181026'
+                    # / 'RepBase RELEASE 20181026'. The UCSC mm39 rmsk track page states no version ('last updated
+                    # 2020-07-30', rmsk.txt.gz dated 2020-07-30), so applying the README to this table is likely but not
+                    # confirmed. It does NOT match the mm10 sets (open-3.3.0 / 20110920 at UCSC, open-4.0.5 / 20140131 at
+                    # repeatmasker.org); do not mix mm10 and mm39 repeat annotations assuming the same library.
                     repMaskerUCSC: /data1/greenbab/database/RepeatMaskerDB/ucsc/mm39/mm39_repeatMasker_UCSC.bed
                     repMaskerUCSC_sha256: "b015f2bd0453255383ff64c889395ad707ad86e0f7eb8a0cd77ca7c86e59dbce"  # computed 2026-12-08
                     # Same table, derived 2026-12-08 (logs/index_mm39_rmsk.sbatch): '#bin' header kept, sorted by
@@ -106,7 +123,16 @@ reference_genomes:
                     # WHICH TO USE: default to repeatmasker.org (above): it is the only source with class/family and
                     # divergence (perc_div/del/ins) columns. Use this UCSC set when you need alt/fix contigs or must match
                     # UCSC browser tracks. Do not mix the two within one analysis; subfamily names and scores differ.
-                    # Library version of this UCSC set is NOT recorded and could not be recovered from the files.
+                    # VERSIONS (looked up 2026-12-08; the files themselves carry no version line):
+                    #   UCSC hg38 rmsk (track page genome.ucsc.edu/cgi-bin/hgTrackUi?db=hg38&g=rmsk): main-chromosome
+                    #   annotation made in 2010 with RepeatMasker 3.0.1 and the Repbase library of 2010-03-02, run with -s,
+                    #   "not changed since 2010". The track shows 'last updated 2022-10-18' only because repeatmasking was
+                    #   added to the _alt/_fix sequences; the program/library used for those is not stated. The registered
+                    #   file (mtime 2024-10-11) includes those alt/fix contigs.
+                    #   repeatmasker.org set above: RepeatMasker open-4.0.5 with Repeat Library 20140131 (release
+                    #   rmsk4.0.5_rb20140131 on repeatmasker.org/species/hg.html; matches this lab's RepLibrary20140131
+                    #   folder; the .out header has no version line). So the two differ in program (3.0.1 vs 4.0.5) and
+                    #   library (2010-03-02 vs 20140131), which fits the disagreement recorded above.
                     # The UCSC BEDs have 6 columns (chrom start end repName score strand), NO '#'
                     # header and NO class/family column. rmsk_hg38.bed is unsorted; the sorted copy is tabix-indexed
                     # (.tbi alongside; 5,683,690 rows, 711 contigs, same row count as the raw file).
@@ -136,7 +162,17 @@ reference_genomes:
                     # start/end; bgzipped, tabix-indexed (.tbi alongside; tabix -0 -s 1 -b 2 -e 3). 4,636,653 rows,
                     # 25 contigs = the .fai. QC: every record inside a reference contig, pad 0, no masking, and sequence
                     # length == end-start for all records. NOT the 10-column repMaskerBed layout used for mm10/hg38
-                    # (no perc_div/del/ins). The RepeatMasker library version behind the hub is not recorded.
+                    # (no perc_div/del/ins).
+                    # VERSION (looked up 2026-12-08; the file itself carries no version line): the UCSC hub track description
+                    # for 't2tRepeatMasker' on T2T-CHM13v2.0 (hgdownload.soe.ucsc.edu/hubs/GCA/009/914/755/GCA_009914755.4/html/
+                    # GCA_009914755.4_T2T-CHM13v2.0.t2tRepeatMasker.html) says: RepeatMasker version April 01 2021
+                    # open-4.1.2-p1, search engine RMBlast 2.10.0+ (March 2020), library Dfam_3.3 plus T2T-CHM13-derived
+                    # entries submitted to the Dfam 3.6 release (April 2022). It is a Dfam library, not Repbase, so it is
+                    # not comparable to the Repbase 20140131 sets used for hg38/mm10. The link between that description and
+                    # this file rests on the track name (hub_3671779_t2tRepeatMasker); I could not open the hub track page
+                    # itself. A different UCSC track for the same assembly (hs1.repeatMasker.out, bigZips
+                    # hs1.repeatMasker.version.txt) used RepeatMasker dev build 1.332 with Dfam/RepBase 20181026; do not
+                    # confuse the two.
                     repMaskerUCSC_sorted: /data1/greenbab/database/RepeatMaskerDB/ucsc/t2t/chm13v2.0.t2t.RepeatMasker.sorted.bed.gz
                     repMaskerUCSC_sorted_sha256: "ef0295a700efb50d1c659ca99242696081377a2853632895683baf7b65d43b90"
                     repMaskerUCSC_hub_fasta: /data1/greenbab/database/RepeatMaskerDB/ucsc/t2t/hub_3671779_t2tRepeatMasker.gz   # source FASTA of repeat copies, 1.8 GB
