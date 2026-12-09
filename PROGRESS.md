@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Samuel: go/no on open unknown 7 (three pushes to sync Mac, iris, denkyem)
+next_action: Agent, when denkyem is online: chezmoi update + llm_configs pull + plugin update there
 blockers: none
 updated: 2026-12-09
 shared_copy: none
@@ -31,7 +31,7 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 | 4 | sahuno/llm_configs is public. Is it fine for learn-samuel (names Samuel's research topics; the list is in the private dotfiles, claude/private-notes/llm_configs-ledger.md) to be public once pushed? | Samuel | 2026-11-21 | **decided 2026-11-14: no.** learn-samuel and the dd/sw/mm commands are in .gitignore; only startup-climb is on GitHub |
 | 5 | Bring iris up to date with the Mac? (a) push the 3 unsaved dotfile edits + disliked-designs.md to GitHub main; (b) on iris move the Antigravity PATH line into ~/.bashrc.local, then pull the 12 newer dotfile commits and chezmoi apply; (c) update bio-skills on iris 1.2.0 → 1.4.0; (d) push iris's one unsaved llm_configs commit c06f027 (Blackwell GPU note) to main. Agent recommends all four, in that order. See the 2026-12-03 entry. | Samuel | 2026-12-10 | **decided 2026-12-03: go on all four; done the same day.** (d) sent as 99fc28d without two stray files |
 | 6 | Send the new unified skill sync in private dotfiles (4 iris Gemini skills, AGENTS.mac.md, GEMINI.iris.md, skills-manifest.json, skills-sync CLI, and 30 symlink templates) to GitHub main, then back up and replace the 4 loose Gemini skill folders and GEMINI.md on iris with synced links? Also adopt the 3 untracked Mac skills (deslop, colorfigures, painted-explainer) into private dotfiles? Agent recommends go on both, starting with dotfiles push + iris sync. | Samuel | 2026-12-13 | **decided 2026-12-06: go on both [user said]; done the same day.** Sent as 54c043c on sahuno/dotfiles; Mac and iris both at 54c043c with 0 doctor failures. |
-| 7 | Finish syncing Mac, iris and denkyem: (a) push dotfiles (2 iris skills wired everywhere + Mac's text-message voice rule); (b) bump bio-guardrails and hpc-site to 1.2.1 so the 12-08 hook fixes actually install; (c) push the merged ledger with private topic names reworded. Agent recommends all three, in that order. See the 2026-12-09 entry. | Samuel | 2026-12-12 | open |
+| 7 | Finish syncing Mac, iris and denkyem: (a) push dotfiles (2 iris skills wired everywhere + Mac's text-message voice rule); (b) bump bio-guardrails and hpc-site to 1.2.1 so the 12-08 hook fixes actually install; (c) push the merged ledger with private topic names reworded. Agent recommends all three, in that order. See the 2026-12-09 entry. | Samuel | 2026-12-12 | **decided 2026-12-09: go on all three [user said]; done the same day.** Dotfiles c031423 + be173c5; plugins 1.2.1 (ed8d463); ledger d472100. |
 
 ## Decisions
 
@@ -39,6 +39,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-09 17:57 · Claude (Opus 5.5) · Mac and iris now match: dotfiles, plugin versions and ledger uploaded; denkyem still offline
+- **Done:** Samuel said go on all three (2026-12-09). (a) dotfiles: c031423 (text-message voice rule + claude/writing-voice-portable.md) and 8ae63ac pushed; iris pulled and chezmoi apply added the 2 codex skill links; chezmoi status empty on iris. (b) bio-guardrails and hpc-site bumped to 1.2.1 (ed8d463); claude plugin update on Mac and iris; installed copies now match the repo (0 files differ on both). (c) Ledger d472100: Mac's unsaved entries + iris's 7 unique unsaved entries (5 duplicate job records dropped) = 108 entries; three lines naming research topics now point to the private note claude/private-notes/llm_configs-ledger.md in sahuno/dotfiles (be173c5), which keeps the original lines. iris PROGRESS.md backed up to ~/PROGRESS.llm_configs.bak-20261209, then reset and pulled.
+- **Key paths:** PROGRESS.md; plugins/{bio-guardrails,hpc-site}/.claude-plugin/plugin.json; ~/.local/share/chezmoi/claude/private-notes/llm_configs-ledger.md; iris:~/PROGRESS.llm_configs.bak-20261209
+- **Commands that worked:** bash plugins/bio-guardrails/tests/test_{fail_closed,genome_allowlist,hooks}.sh (45/64/42 passed); claude plugin validate plugins/<p>; claude plugin marketplace update sahuno && claude plugin update <p>@sahuno; iris sh 'chezmoi apply --no-tty'
+- **Known issues / blockers:** Plugin changes take effect after Claude Code restarts on each machine. denkyem unreachable (ssh timed out). Mac claude/settings.json still has uncommitted machine-written edits (left unsent: public repo). iris apps/dotfiles old clone left untouched; never push it.
+- **Exact next steps:** When denkyem is back on the network: dk sh '~/.local/bin/chezmoi update && git -C ~/projects/llm_configs pull -q' then claude plugin update bio-guardrails@sahuno hpc-site@sahuno there (agent).
 
 ### 2026-12-09 17:37 · Claude (Opus 5.5) · Synced iris's llm_configs and dotfiles work onto the Mac; three pushes wait on Samuel
 - **Done:** iris checked first: llm_configs and dotfiles both level with GitHub, no loose skills (all links into the dotfiles checkout). Mac llm_configs pulled 14 commits (d592a53..843a662). Mac PROGRESS.md merged by hand: Mac's 87 entries + iris's 13 = 100, 0 duplicate headings, 0 conflict markers; 2026-12-08 decision line kept; Mac open-unknowns rows 2-6 kept. Mac dotfiles pulled 3 commits (to 857752e). bio-first-principles and manuscript-release-ops (made on iris, linked there by hand) added to claude/skills-manifest.json and wired for Claude/Gemini/Codex; manuscript-release-ops script path changed from /home/ahunos/.gemini/... to $HOME/.local/share/chezmoi/...; local commit 8ae63ac on dotfiles main (not pushed). Only the 6 new skill links were applied with chezmoi; a full apply was NOT run. denkyem: ssh timed out (off network).
