@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Decide whether the other 9 bio-guardrails hooks should fail closed on unparseable input, and whether to detect build names followed by a space
+next_action: Review and commit the uncommitted bio-guardrails fail-closed helper + tests (test_fail_closed.sh); decide the no-backend case (warn and pass vs block)
 blockers: none
 updated: 2026-12-08
 shared_copy: none
@@ -33,6 +33,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-09-03 · `cleanupPeriodDays` set to 36500 · because Claude Code transcripts were silently expiring after 30 days on the built-in default · by Samuel
 
 ## Log
+
+### 2026-12-08 20:10 · Claude Sonnet 5.5 · Implemented Fable's two recommendations (uncommitted)
+- **Done:** Fable's read-only review recommended: (1) fail closed in the three blocking PreToolUse hooks only, via one shared helper; (2) do NOT widen build-name detection (a replay of 12,587 real commands showed 4 extra matches, all false positives, no real cross-build misses). Implemented (1): `json_require_input <json> <hook>` appended to plugins/bio-guardrails/hooks/lib/json.sh (empty input ok; must parse as a JSON object; BIO_GUARDRAILS_FAIL_OPEN=1 escape hatch), called right after `INPUT=$(cat)` in block-dangerous-commands.sh, block-raw-data-writes.sh and enforce-genome-tag.sh, and replacing the inline check in validate-reference-genome.sh (which no longer false-blocks valid JSON lacking tool_name). The five PostToolUse hooks and mosdepth-scope-warning stay fail-open on purpose (advisory; a PostToolUse exit 2 cannot undo the call). Implemented (2) as tests only: two "documented limit" rows in tests/test_genome_allowlist.sh (bare `mm10` token with no / _ . after it is not detected). New tests/test_fail_closed.sh (45 cases per backend, auto/jq/python3): 4 blockers x 9 cases, the three original fail-open repros, lone surrogate, and the no-backend limit. Results: test_fail_closed 45/45 x3, test_genome_allowlist 64/64 x3, test_hooks 42/42 x3. On the HEAD hooks 20-22 of the new cases fail per backend, so they test the change.
+- **Key paths:** plugins/bio-guardrails/hooks/lib/json.sh; plugins/bio-guardrails/hooks/{block-dangerous-commands,block-raw-data-writes,enforce-genome-tag,validate-reference-genome}.sh; plugins/bio-guardrails/tests/test_fail_closed.sh; plugins/bio-guardrails/tests/test_genome_allowlist.sh
+- **Commands that worked:** bash plugins/bio-guardrails/tests/test_fail_closed.sh; bash plugins/bio-guardrails/tests/test_genome_allowlist.sh; JSON_BACKEND=python3 bash plugins/bio-guardrails/tests/test_hooks.sh
+- **Known issues / blockers:** Nothing committed yet. With no usable JSON backend (neither jq nor python3, or JSON_BACKEND unknown) every hook still warns loudly and exits 0, including the genome hook; blocking would stop all work on such a machine. Risk of the change: a machine where python3 is present but broken and jq absent blocks every Bash/Write/Edit call (set BIO_GUARDRAILS_FAIL_OPEN=1 to bypass); this risk already existed via the genome hook. Plain-space build names remain undetected by design (pinned by tests).
+- **Exact next steps:** 1. Review the diff and commit (message via file, git commit -F), then push with `git -c credential.helper='!gh auth git-credential' push origin main`. 2. Decide whether the no-backend case should block instead of warn. 3. Optionally run `gh auth setup-git`.
 
 ### 2026-12-08 19:30 · Claude Sonnet 5.5 · Committed the allowlist; fixed surrogate fail-open and the JSON_BACKEND switch
 - **Done:** Committed de737c3 (genome-hook mention-only allowlist + tests/test_genome_allowlist.sh). Reproduced the surrogate fail-open on HEAD (`"\ud800"` in the command: jq 1.8 rejects the document, python3 raised UnicodeEncodeError hidden by 2>/dev/null; empty field, hook exited 0 on a cross-species merge). Fixed in hooks/lib/json.sh: python3 output uses errors="replace"; jq failure retries with python3 unless forced; JSON_BACKEND=jq|python3 is now honoured (a missing forced backend or unknown value leaves no backend and warns). validate-reference-genome.sh now fails closed (exit 2) when input is non-empty but tool_name is unparseable. tests/test_genome_allowlist.sh runs once per backend (auto, jq, python3), 62 cases each, all pass; tests/test_hooks.sh 42/42 on all three. The 4 new robustness cases fail against the HEAD hook and json.sh (checked in a copy). Second commit is staged-by-name only (hook, json.sh, test); PROGRESS.md was left out.
