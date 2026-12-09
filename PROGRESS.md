@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Commit the contig-count correction and logs/index_mm39_rmsk.*; register the sorted mm39 rmsk copy in databases.yaml if wanted; decide which other unlisted repeat files to register
+next_action: Compare the UCSC and repeatmasker.org repeat copies for hg38/mm10 (library versions, row content); decide whether to add class/family-bearing T2T output if a .out source appears
 blockers: none
 updated: 2026-12-08
 shared_copy: none
@@ -34,6 +34,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-09-03 · `cleanupPeriodDays` set to 36500 · because Claude Code transcripts were silently expiring after 30 days on the built-in default · by Samuel
 
 ## Log
+
+### 2026-12-08 21:05 · Claude Sonnet 5.5 · Registered mm39/hg38/mm10 UCSC repeat files; built and registered the T2T RepeatMasker BED
+- **Done:** Pushed dae9df5 (mm39 sorted+tabix rmsk registered, contig count corrected 62 -> 61, index logs, ledger) and 7c7ef68 (hg38 and mm10 UCSC repeat files registered with sha256; keys carry a UCSC suffix to keep them apart from repeatmasker.org entries). Found that ucsc/t2t/hub_3671779_t2tRepeatMasker.gz is a FASTA of 4,636,653 repeat copies (not a BED) whose headers carry range=chr:start-end (1-based inclusive). logs/build_t2t_rmsk.py (SLURM job 17858172, 99 s, 3.8 GB peak) parsed it into chm13v2.0.t2t.RepeatMasker.sorted.bed.gz + .tbi: '#chrom start end name score strand class_family', score '.', sorted by reference .fai order. QC passed: 0 bad headers, 0 unknown contigs, 0 records past contig end, 0 nonzero pad, 0 masked, 0 sequence-length != end-start (proves the 0-based conversion); 4,636,653 rows in = out; 25 contigs = the .fai; chr1 405,266 rows via tabix = in memory. Output sha256 ef0295a7...65d43b90. Registered under the T2T entry in databases.yaml as repMaskerUCSC_sorted (+ sha256) and repMaskerUCSC_hub_fasta (+ sha256 b29238aa...53eee2bd).
+- **Key paths:** plugins/hpc-site/profiles/sites/mskcc-greenbaum/databases.yaml; /data1/greenbab/database/RepeatMaskerDB/ucsc/t2t/chm13v2.0.t2t.RepeatMasker.sorted.bed.gz (+ .tbi); logs/build_t2t_rmsk.py; logs/build_t2t_rmsk.sbatch; logs/build_t2t_rmsk_20261208_205414.log; logs/build_t2t_rmsk_17858172.out
+- **Commands that worked:** sbatch logs/build_t2t_rmsk.sbatch; tabix -l / tabix <file> chr1 (htslib-1.20); sha256sum
+- **Known issues / blockers:** The T2T BED has no alignment score or divergence columns (the hub FASTA does not carry them), so it is a 7-column layout, not the 10-column repMaskerBed used for mm10/hg38. RepeatMasker library version behind the UCSC hub, and behind the UCSC mm39/hg38/mm10 tables, is not recorded. The UCSC and repeatmasker.org copies for hg38 and mm10 were never compared. The mm10 per-subfamily L1 directory has no checksum. The bio-guardrails dangerous-command hook blocked `rm -rf logs/__pycache__` (broad rm -rf); removed the single .pyc and the empty dir instead.
+- **Exact next steps:** 1. Compare UCSC vs repeatmasker.org repeat sets for hg38 and mm10 (library version, row counts, class names). 2. Find the T2T RepeatMasker .out (with scores and divergence) if a 10-column layout is wanted. 3. Optional: gh auth setup-git so plain git push works.
 
 ### 2026-12-08 20:47 · Claude Sonnet 5.5 · Pushed the mm39 rmsk registry entry; started indexing; surveyed repeat folders for gaps (indexing done)
 - **Done:** Pushed 4da81d9 (databases.yaml `repMaskerUCSC` + `repMaskerUCSC_sha256` for mm39, and the ledger) to origin/main. Submitted SLURM job 17856790 (componc_cpu) to sort, bgzip and tabix-index the mm39 UCSC rmsk dump into NEW files mm39_repeatMasker_UCSC.sorted.bed.gz and .tbi next to the original (original untouched; script refuses to overwrite; checks row count in/out, header, contig count and chr1 count vs awk). Source has 5,320,771 data rows. Surveyed repeat folders against databases.yaml (read-only): ucsc/hg38 has rmsk_hg38.sorted.bed.gz + .tbi, rmsk_L1_hg38.bed, simpleRepeat.txt.gz, hg38repeatmasker.fa (none registered); ucsc/mm10 has rmsk_mm10.bed, rmsk_L1_mm10.bed and L1/ per-subfamily .txt files (none registered); ucsc/t2t has only hub_3671779_t2tRepeatMasker.gz (1.8 GB hub download, no BED); DFAM/dfam39_full.*.h5.gz (~22 GB, not registered); repeatmasker_dot_org hg38 and mm10 L1 beds exist but only the all-repeats files are registered. The T2T registry tandem_rep entry is still empty.

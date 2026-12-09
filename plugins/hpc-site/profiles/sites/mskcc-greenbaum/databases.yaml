@@ -103,6 +103,18 @@ reference_genomes:
                     gtf: /data1/greenbab/database/T2T_CHM13v2_plusY/chm13v2.0_RefSeq_Liftoff_v5.2.sorted.gtf
                     sizes: /data1/greenbab/database/T2T_CHM13v2_plusY/chm13v2.0.chrom.sizes
                     CpGIslands: /data1/greenbab/database/CpGIslands/t2t/chm13v2.0_CGI.bed
+                    # RepeatMasker for T2T-CHM13v2.0, built 2026-12-08 by logs/build_t2t_rmsk.py (SLURM job 17858172)
+                    # from the UCSC hub FASTA below (headers carry range=chr:start-end, 1-based inclusive -> BED 0-based).
+                    # Columns: #chrom start end name score strand class_family ('#' header; score is '.', the hub has no
+                    # alignment score; class_family like 'SINE/Alu'). Sorted by the reference .fai contig order, then
+                    # start/end; bgzipped, tabix-indexed (.tbi alongside; tabix -0 -s 1 -b 2 -e 3). 4,636,653 rows,
+                    # 25 contigs = the .fai. QC: every record inside a reference contig, pad 0, no masking, and sequence
+                    # length == end-start for all records. NOT the 10-column repMaskerBed layout used for mm10/hg38
+                    # (no perc_div/del/ins). The RepeatMasker library version behind the hub is not recorded.
+                    repMaskerUCSC_sorted: /data1/greenbab/database/RepeatMaskerDB/ucsc/t2t/chm13v2.0.t2t.RepeatMasker.sorted.bed.gz
+                    repMaskerUCSC_sorted_sha256: "ef0295a700efb50d1c659ca99242696081377a2853632895683baf7b65d43b90"
+                    repMaskerUCSC_hub_fasta: /data1/greenbab/database/RepeatMaskerDB/ucsc/t2t/hub_3671779_t2tRepeatMasker.gz   # source FASTA of repeat copies, 1.8 GB
+                    repMaskerUCSC_hub_fasta_sha256: "b29238aa3b1219bff2940f15d2fd25a019110d716c5e9455d657817053eee2bd"
                     tandem_rep: #/data1/greenbab/database/TandemRepeats/t2t/chm13v2.0_TandemRepeats.bed
             GRCh37:
                     version: "GENCODE v19 / GRCh37-lite"

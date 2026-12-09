@@ -1,0 +1,20 @@
+[2026-12-08 20:54:14] INFO === Session ===
+[2026-12-08 20:54:14] INFO version=0.1.0 python=3.10.14 host=isca012.mskcc.org args={'input': '/data1/greenbab/database/RepeatMaskerDB/ucsc/t2t/hub_3671779_t2tRepeatMasker.gz', 'databases_yaml': '/data1/greenbab/users/ahunos/apps/llm_configs/plugins/hpc-site/profiles/sites/mskcc-greenbaum/databases.yaml', 'genome': 't2t_CHM13v2_plusY', 'output': '/data1/greenbab/database/RepeatMaskerDB/ucsc/t2t/chm13v2.0.t2t.RepeatMasker.sorted.bed.gz', 'log_dir': '/data1/greenbab/users/ahunos/apps/llm_configs/logs'}
+[2026-12-08 20:54:14] INFO log file: /data1/greenbab/users/ahunos/apps/llm_configs/logs/build_t2t_rmsk_20261208_205414.log
+[2026-12-08 20:54:14] INFO === Reference ===
+[2026-12-08 20:54:14] INFO reference fasta: /data1/greenbab/database/T2T_CHM13v2_plusY/chm13v2.0.fa ; contigs in .fai: 25
+[2026-12-08 20:54:14] INFO === Parse hub FASTA ===
+[2026-12-08 20:55:37] INFO records parsed: 4636653 ; stats: {'headers': 4636653, 'bad_header': 0, 'unknown_contig': 0, 'past_end': 0, 'len_mismatch': 0, 'nonzero_pad': 0, 'masked': 0, 'no_class': 0}
+[2026-12-08 20:55:37] INFO QC passed: every record parses, sits inside a reference contig, has pad 0, no masking, and its sequence length equals end - start
+[2026-12-08 20:55:37] INFO === Sort (by reference contig order, then start, end, name) and write ===
+[2026-12-08 20:55:48] INFO wrote /data1/greenbab/database/RepeatMaskerDB/ucsc/t2t/chm13v2.0.t2t.RepeatMasker.sorted.bed.gz (50232910 bytes)
+[2026-12-08 20:55:48] INFO === Index ===
+[2026-12-08 20:55:50] INFO wrote /data1/greenbab/database/RepeatMaskerDB/ucsc/t2t/chm13v2.0.t2t.RepeatMasker.sorted.bed.gz.tbi (507426 bytes)
+[2026-12-08 20:55:50] INFO === Verify ===
+[2026-12-08 20:55:51] INFO data rows out: 4636653 (records in: 4636653)
+[2026-12-08 20:55:51] INFO contigs in index: 25
+[2026-12-08 20:55:52] INFO chr1 rows via tabix: 405266 ; in memory: 405266
+[2026-12-08 20:55:53] INFO records per repeat class: {'SINE': 1706485, 'LINE': 1005214, 'Simple_repeat': 749019, 'LTR': 531410, 'DNA': 458177, 'Low_complexity': 103469, 'Satellite': 39055, 'Unknown': 22523, 'Retroposon': 6274, 'snRNA': 5020, 'rRNA': 2299, 'tRNA': 2040, 'srpRNA': 1896, 'RC': 1869, 'scRNA': 1834, 'DNA?': 69}
+[2026-12-08 20:55:53] INFO sha256: ef0295a700efb50d1c659ca99242696081377a2853632895683baf7b65d43b90  /data1/greenbab/database/RepeatMaskerDB/ucsc/t2t/chm13v2.0.t2t.RepeatMasker.sorted.bed.gz
+[2026-12-08 20:55:53] INFO === Footer: runtime 98.7 s ===
+[2026-12-08 20:55:53] INFO === DONE: build_t2t_rmsk.py completed successfully ===
