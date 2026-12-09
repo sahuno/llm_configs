@@ -58,6 +58,49 @@ get_species() {
   echo "$species" | xargs -n1 | sort -u | xargs
 }
 
+# --- Helper: does this command only NAME builds, without processing data? ---
+# The checks below read the command TEXT, so `git commit -m "pin mm10 and hg38"`
+# or `ls db/mm10 db/hg38` look the same as `samtools merge` on two builds. This
+# exemption covers a short allowlist of read-only / metadata verbs and is
+# deliberately strict: it only passes when the WHOLE command is ONE simple
+# command starting with an allowed verb. Anything that could chain a second
+# command (; & | newline, backtick, $, parentheses, braces, backslash) or
+# redirect (< >) fails the test and falls through to the normal checks, so
+# `ls && samtools merge ...` and `ls | xargs samtools ...` stay blocked.
+# Allowed: git (status log diff show add commit branch tag ls-files rev-parse
+# blame describe shortlog, optionally after `-C <dir>`), ls, grep/egrep/fgrep,
+# and `[ -e|-f|-d|... path ]` / `test -e ...` existence checks. NOT allowed:
+# `git -c`, `git grep`, `git rebase`, and `git fetch|push|remote`, which can run
+# other programs; git options --output, --upload-pack, --receive-pack, --exec,
+# --ext-diff, --no-index, --textconv are rejected too.
+# Known limits (still blocked, use a file or split the command): heredocs,
+# `cd x && git ...`, redirects such as 2>/dev/null, pipes into head/wc, and
+# commit messages containing ( ) ; or newlines.
+# Same-species build mixing under an allowlisted verb is also skipped.
+# CHECK 4 (chr naming) still runs on exempted commands.
+# Returns 0 if mention-only, 1 otherwise.
+is_mention_only() {
+  local cmd="$1"
+  case "$cmd" in
+    *$'\n'*|*$'\r'*|*';'*|*'&'*|*'|'*|*'`'*|*'$'*|*'<'*|*'>'*|*'('*|*')'*|*'{'*|*'}'*|*'\'*)
+      return 1 ;;
+    # git options that run another program or write a file (a second opinion
+    # reproduced `git fetch --upload-pack='<cmd>'` and `git diff --no-index
+    # --output=<file>` slipping through an earlier draft of this allowlist).
+    *--output*|*--upload-pack*|*--receive-pack*|*--exec*|*--ext-diff*|*--no-index*|*--textconv*|*--open-files-in-pager*)
+      return 1 ;;
+  esac
+  local re_git='^[[:space:]]*git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(status|log|diff|show|add|commit|branch|tag|ls-files|rev-parse|blame|describe|shortlog)([[:space:]]|$)'
+  local re_ls='^[[:space:]]*ls([[:space:]]|$)'
+  local re_grep='^[[:space:]]*(grep|egrep|fgrep)[[:space:]]'
+  local re_test='^[[:space:]]*(\[|test)[[:space:]]+-[efdrswxLh][[:space:]]'
+  [[ "$cmd" =~ $re_git ]] && return 0
+  [[ "$cmd" =~ $re_ls ]] && return 0
+  [[ "$cmd" =~ $re_grep ]] && return 0
+  [[ "$cmd" =~ $re_test ]] && return 0
+  return 1
+}
+
 # ============================================================
 # CHECK 1 & 2: Build mixing + Cross-species (Bash commands)
 # ============================================================
@@ -68,12 +111,13 @@ if [ "$TOOL_NAME" = "Bash" ]; then
   BUILDS=$(extract_builds "$COMMAND")
   BUILD_COUNT=$(echo "$BUILDS" | wc -w | xargs)
 
-  if [ "$BUILD_COUNT" -gt 1 ]; then
+  if [ "$BUILD_COUNT" -gt 1 ] && ! is_mention_only "$COMMAND"; then
     SPECIES=$(get_species "$BUILDS")
     SPECIES_COUNT=$(echo "$SPECIES" | wc -w | xargs)
 
     if [ "$SPECIES_COUNT" -gt 1 ]; then
-      # Never exempt: no legitimate liftOver crosses species.
+      # Never exempt by liftOver markers: no legitimate liftOver crosses species.
+      # (Only a mention-only command, see is_mention_only, skips this block.)
       echo "BLOCKED: Cross-species genome mixing detected. Found references to both MOUSE ($( echo "$BUILDS" | grep -oE 'mm10|mm39' | xargs )) and HUMAN ($( echo "$BUILDS" | grep -oE 'hg38|hg19|t2t' | xargs )) in the same command. This is almost certainly an error." >&2
       exit 2
     elif is_intentional_conversion "$COMMAND"; then
