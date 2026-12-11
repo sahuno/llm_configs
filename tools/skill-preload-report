@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""skill-preload-report: did the skills' load-time look-ups work?
+
+Written for: Samuel, and any agent checking the trial started 2026-12-02.
+
+Five skills (checkpoint, recommend, iris, denkyem, explain-result) hold a
+block of read-only commands that Claude Code runs as the skill loads. This
+script reads the saved Claude Code conversations on this machine
+(~/.claude/projects) and counts, for every time one of those skills loaded
+since the trial began, which of four things happened:
+
+  worked    the command results were in the skill text
+  not run   Claude Code refused to run the commands and asked Claude to run
+            them itself (the skill still loaded, but nothing was saved)
+  FAILED    a command failed and the skill did not load at all
+  no block  the skill text had no load-time block (an older copy)
+
+It also gives how long each load took and how much text the look-up added,
+so slow or bloated look-ups show up.
+
+Usage:
+  skill-preload-report              table for all loads since the trial began
+  skill-preload-report --since 2026-12-05
+  skill-preload-report --tests      also count test loads in scratch folders
+  skill-preload-report --notify     write the table to
+                                    ~/.claude/skill-preload-report.txt and
+                                    show a Mac notification if anything
+                                    failed, was not run, or was slow
+
+Exit status: 0 all good, 1 something failed, was not run, or was slow.
+It only reads files. It never opens a connection.
+"""
+import argparse
+import glob
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+from datetime import datetime, timezone
+
+SKILLS = ["checkpoint", "recommend", "iris", "denkyem", "explain-result"]
+TRIAL_START = "2026-12-02 20:53"   # after the last fix to the five skills
+SLOW_SECONDS = 5.0       # a look-up slower than this is reported
+BIG_CHARS = 8000         # a look-up that adds more text than this is reported
+BASE = re.compile(r"^Base directory for this skill: \S*/skills/([\w-]+)\s")
+RAN = re.compile(r"^([\w-]+) preload, ran \d{4}-\d\d-\d\d-\d{4}", re.M)
+NOT_RUN = "[run this first, exactly as written"
+FAIL = re.compile(r"Shell command (?:failed|permission check failed) for pattern")
+
+
+def when(stamp):
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+
+
+def preload_chars(text):
+    """Characters from the 'preload, ran' line to the first bullet after it."""
+    m = RAN.search(text)
+    if not m:
+        return 0
+    end = text.find("\n- ", m.start())
+    return (end if end > 0 else len(text)) - m.start()
+
+
+def scan(path, since, rows):
+    calls = {}  # tool_use id -> (skill, time)
+    try:
+        handle = open(path, errors="replace")
+    except OSError:
+        return
+    with handle:
+        for line in handle:
+            if '"Skill"' not in line and "Base directory for this skill" not in line \
+                    and "Shell command" not in line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("type") not in ("user", "assistant"):
+                continue
+            at = when(rec.get("timestamp"))
+            if at is None or at < since:
+                continue
+            content = rec.get("message", {}).get("content")
+            if not isinstance(content, list):
+                continue
+            for part in content:
+                kind = part.get("type")
+                if kind == "tool_use" and part.get("name") == "Skill":
+                    name = str(part.get("input", {}).get("skill", "")).split(":")[-1]
+                    calls[part.get("id")] = (name, at)
+                elif kind == "tool_result" and part.get("tool_use_id") in calls:
+                    name, _ = calls[part["tool_use_id"]]
+                    body = json.dumps(part.get("content"))
+                    if name in SKILLS and FAIL.search(body):
+                        rows.append(dict(skill=name, result="FAILED", at=at, path=path,
+                                         secs=None, chars=0, detail=body[:300]))
+                elif kind == "text":
+                    text = part.get("text", "")
+                    m = BASE.match(text)
+                    if not m or m.group(1) not in SKILLS:
+                        continue
+                    name = m.group(1)
+                    if NOT_RUN in text:
+                        result = "not run"
+                    elif RAN.search(text):
+                        result = "worked"
+                    else:
+                        result = "no block"
+                    started = calls.get(rec.get("sourceToolUseID"), (None, None))[1]
+                    secs = (at - started).total_seconds() if started else None
+                    rows.append(dict(skill=name, result=result, at=at, path=path,
+                                     secs=secs, chars=preload_chars(text), detail=""))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--since", default=TRIAL_START, help="YYYY-MM-DD or 'YYYY-MM-DD HH:MM', local time (default: trial start)")
+    ap.add_argument("--tests", action="store_true", help="include loads from scratch folders")
+    ap.add_argument("--notify", action="store_true", help="write the report file; notify on problems")
+    args = ap.parse_args()
+
+    fmt = "%Y-%m-%d %H:%M" if " " in args.since else "%Y-%m-%d"
+    since = datetime.strptime(args.since, fmt).astimezone().astimezone(timezone.utc)
+    root = os.path.expanduser("~/.claude/projects")
+    rows = []
+    for path in glob.iglob(os.path.join(root, "**", "*.jsonl"), recursive=True):
+        if not args.tests and "-scratchpad" in path:
+            continue
+        try:
+            if os.path.getmtime(path) < since.timestamp():
+                continue
+        except OSError:
+            continue
+        scan(path, since, rows)
+
+    out = []
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
+    out.append(f"Skill look-ups at load, since {args.since} (report made {now})")
+    out.append("")
+    head = f"{'skill':<16}{'loads':>6}{'worked':>8}{'not run':>9}{'FAILED':>8}{'no block':>10}" \
+           f"{'typical s':>11}{'slowest s':>11}{'most text':>11}"
+    out.append(head)
+    problems = []
+    for skill in SKILLS:
+        mine = [r for r in rows if r["skill"] == skill]
+        n = {k: sum(r["result"] == k for r in mine) for k in ("worked", "not run", "FAILED", "no block")}
+        secs = [r["secs"] for r in mine if r["secs"] is not None and r["result"] == "worked"]
+        chars = [r["chars"] for r in mine if r["result"] == "worked"]
+        typical = f"{statistics.median(secs):.2f}" if secs else "-"
+        slowest = f"{max(secs):.2f}" if secs else "-"
+        most = str(max(chars)) if chars else "-"
+        out.append(f"{skill:<16}{len(mine):>6}{n['worked']:>8}{n['not run']:>9}{n['FAILED']:>8}"
+                   f"{n['no block']:>10}{typical:>11}{slowest:>11}{most:>11}")
+        # Problems count only loads after the skill's file last changed, so a fix
+        # stops the daily notification instead of being reported again from old loads.
+        try:
+            changed = os.path.getmtime(os.path.realpath(os.path.expanduser(f"~/.claude/skills/{skill}/SKILL.md")))
+        except OSError:
+            changed = 0
+        mine = [r for r in mine if r["at"].timestamp() > changed]
+        n = {k: sum(r["result"] == k for r in mine) for k in ("worked", "not run", "FAILED", "no block")}
+        secs = [r["secs"] for r in mine if r["secs"] is not None and r["result"] == "worked"]
+        chars = [r["chars"] for r in mine if r["result"] == "worked"]
+        if n["FAILED"]:
+            problems.append(f"{skill}: failed to load {n['FAILED']} time(s)")
+        if n["not run"]:
+            problems.append(f"{skill}: look-up not run {n['not run']} time(s)")
+        if secs and max(secs) > SLOW_SECONDS:
+            problems.append(f"{skill}: slowest look-up took {max(secs):.1f} s (limit {SLOW_SECONDS:.0f} s)")
+        if chars and max(chars) > BIG_CHARS:
+            problems.append(f"{skill}: look-up added {max(chars)} characters (limit {BIG_CHARS})")
+    out.append("")
+    out.append("typical s / slowest s: seconds from Claude asking for the skill to the skill text arriving")
+    out.append("(blank when you typed the skill's name yourself or the idle timer started it).")
+    out.append("most text: characters the look-up added to the skill text.")
+    out.append("")
+    if problems:
+        out.append("PROBLEMS")
+        out.extend("  - " + p for p in problems)
+        out.append("  (counted from each skill's last change; the table above covers the whole period)")
+        for r in rows:
+            if r["result"] in ("FAILED", "not run"):
+                out.append(f"  {r['at'].astimezone():%Y-%m-%d %H:%M} {r['skill']} {r['result']}: {r['path']}")
+                if r["detail"]:
+                    out.append(f"      {r['detail']}")
+    elif not rows:
+        out.append("No loads of these skills found in this period.")
+    else:
+        out.append("No problems found.")
+    text = "\n".join(out) + "\n"
+    sys.stdout.write(text)
+
+    if args.notify:
+        with open(os.path.expanduser("~/.claude/skill-preload-report.txt"), "w") as fh:
+            fh.write(text)
+        if problems and sys.platform == "darwin":
+            msg = "; ".join(problems)[:200].replace('"', "'")
+            subprocess.run(["osascript", "-e",
+                            f'display notification "{msg}" with title "Skill look-ups: problem found" '
+                            f'subtitle "Nothing for you to do: the next Claude Code session you open will fix it."'], check=False)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
