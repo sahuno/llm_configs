@@ -2137,6 +2137,7 @@ __IGV_HTML__
     statPointsEl.textContent = `${SCENE.total_points.toLocaleString()} pts`;
     statRenderEl.textContent = SCENE.total_points > SCENE.lod_threshold ? "LOD 60fps Canvas" : "Full Canvas";
     applyUrlHash();
+    state.ready = true;
     requestRender();
   }
 
@@ -2692,6 +2693,324 @@ __IGV_HTML__
     return s0 + ((panel.rect.y + panel.rect.h - py) / (panel.rect.h || 1)) * (s1 - s0);
   }
 
+  // ---- Fit check, layer A: measure what was drawn ---------------------------
+  // Every piece of text and every small mark is recorded while it is drawn, so
+  // fitReport() can say which labels overlap, leave the figure, were cut short
+  // or sit on a mark they do not belong to. Nothing here changes the drawing.
+  const fit = { texts: [], marks: [], notes: [], legend: null, markCount: {} };
+  const FIT_MAX_MARKS_PER_PANEL = 3000;
+  function fitReset() { fit.texts = []; fit.marks = []; fit.notes = []; fit.legend = null; fit.markCount = {}; }
+
+  // Record text exactly as fillText draws it with the current font, alignment and baseline.
+  function recText(role, pIdx, text, x, y, extra) {
+    const m = ctx.measureText(text);
+    const w = m.width;
+    const asc = Number.isFinite(m.actualBoundingBoxAscent) ? m.actualBoundingBoxAscent : 9;
+    const desc = Number.isFinite(m.actualBoundingBoxDescent) ? m.actualBoundingBoxDescent : 3;
+    const al = ctx.textAlign;
+    const lx0 = al === "right" ? -w : (al === "center" ? -w / 2 : 0);
+    const ang = (extra && extra.angle) || 0;
+    const c = Math.cos(ang), sn = Math.sin(ang);
+    const quad = [[lx0, -asc], [lx0 + w, -asc], [lx0 + w, desc], [lx0, desc]]
+      .map(([u, v]) => [x + u * c - v * sn, y + u * sn + v * c]);
+    const xs = quad.map(q => q[0]), ys = quad.map(q => q[1]);
+    const rec = Object.assign({
+      role, panel: pIdx, text: String(text), quad,
+      x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys),
+    }, extra || {});
+    fit.texts.push(rec);
+    return rec;
+  }
+  function recMark(kind, pIdx, x0, y0, x1, y1, pad, layerIdx) {
+    const n = (fit.markCount[pIdx] || 0) + 1;
+    fit.markCount[pIdx] = n;
+    if (n > FIT_MAX_MARKS_PER_PANEL) return;
+    fit.marks.push({ kind, panel: pIdx, x0, y0, x1, y1, pad: pad || 0, layer: layerIdx });
+  }
+
+  function hexNorm(c) {
+    let h = String(c || "").trim().toLowerCase();
+    if (/^#[0-9a-f]{3}$/.test(h)) h = "#" + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
+    return /^#[0-9a-f]{6}/.test(h) ? h.slice(0, 7) : h;
+  }
+  function isNeutral(hex) {
+    if (!/^#[0-9a-f]{6}$/.test(hex)) return false;
+    const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+    return Math.max(r, g, b) - Math.min(r, g, b) < 24;
+  }
+
+  // Legend entries a panel can honestly claim: named series, and palette-coloured
+  // points whose colour follows one category column of their own data, one to one.
+  // Auto-names ("Points 3", "Heatmap") are never used as legend text.
+  function paletteCategory(l) {
+    if (l.type !== "scatter" || !l.color || l.color.mode !== "palette" || !l.colorIdx) return null;
+    const pal = l.color.palette || [];
+    if (pal.length > 32 || !l.meta) return null;
+    const names = Object.keys(l.meta).filter(k => l.meta[k] && l.meta[k].kind === "cat");
+    const prefer = /^(series|group|class|category|type|colou?r|fill|cluster|condition|cohort|label)$/i;
+    names.sort((a, b) => (prefer.test(b) ? 1 : 0) - (prefer.test(a) ? 1 : 0));
+    for (const col of names) {
+      const cat = l.meta[col];
+      const c2k = new Map(), k2c = new Map();
+      let ok = true;
+      for (let i = 0; i < l.n && ok; i++) {
+        const ci = l.colorIdx[i], ki = cat.idx[i];
+        if (c2k.has(ci) ? c2k.get(ci) !== ki : (c2k.set(ci, ki), false)) ok = false;
+        if (k2c.has(ki) ? k2c.get(ki) !== ci : (k2c.set(ki, ci), false)) ok = false;
+      }
+      if (!ok || c2k.size < 2 || c2k.size >= l.n) continue;
+      return [...c2k.entries()].sort((a, b) => a[0] - b[0])
+        .map(([ci, ki]) => ({ label: String(cat.dict[ki]), color: hexNorm(pal[ci]), kind: "point", toggle: false }));
+    }
+    return null;
+  }
+  function panelLegendEntries(p) {
+    const out = [], seen = new Set();
+    const add = (e) => { if (e.label && !seen.has(e.label)) { seen.add(e.label); out.push(e); } };
+    for (const l of p.layers) {
+      if (l.type === "heatmap") continue;
+      if (l.label && l.has_label !== false) {
+        const raw = l.swatch || (l.color && l.color.hex) || (typeof l.color === "string" ? l.color : "") || l.fill
+          || (l.bars && l.bars[0] && l.bars[0].fill) || "#0072b2";
+        add({ label: String(l.label), color: hexNorm(raw), kind: l.type === "line" ? "line" : (l.type === "scatter" ? "point" : "box"), toggle: true });
+      }
+      const cats = paletteCategory(l);
+      if (cats) cats.forEach(add);
+    }
+    return out;
+  }
+  // Colours a panel uses for its data. Greys from unnamed layers (error bars,
+  // outlines) are left out, and so are bars whose colour only repeats their own
+  // axis position, because the axis already names them.
+  function panelDataColours(p) {
+    const set = new Set();
+    const named = (l) => Boolean(l.label && l.has_label !== false);
+    const put = (c, l) => {
+      const h = hexNorm(c);
+      if (h && !(isNeutral(h) && !named(l) && (l.type === "line" || l.type === "polygon"))) set.add(h);
+    };
+    const barPos = new Map(), barCol = new Map();
+    let barsOnly = true;
+    for (const l of p.layers) {
+      if (l.type === "line") { put(l.color, l); barsOnly = false; }
+      else if (l.type === "scatter") {
+        barsOnly = false;
+        if (l.color.mode === "single") put(l.color.hex, l);
+        else if ((l.color.palette || []).length <= 32 && l.colorIdx) {
+          const used = new Set(); for (let i = 0; i < l.n; i++) used.add(l.colorIdx[i]);
+          used.forEach(ci => put(l.color.palette[ci], l));
+        }
+      } else if (l.type === "bar") {
+        for (const b of l.bars) {
+          put(b.fill, l);
+          const h = hexNorm(b.fill), pos = `${Math.round(b.x * 1e4)}|${Math.round(b.w * 1e4)}|${p.xticks ? "" : Math.round(b.y * 1e4)}`;
+          if (!barPos.has(pos)) barPos.set(pos, new Set()); barPos.get(pos).add(h);
+          if (!barCol.has(h)) barCol.set(h, new Set()); barCol.get(h).add(pos);
+        }
+      } else if (l.type === "polygon") { put(l.fill, l); barsOnly = false; }
+    }
+    const direct = barsOnly && barPos.size > 1
+      && [...barPos.values()].every(v => v.size === 1) && [...barCol.values()].every(v => v.size === 1);
+    return direct ? new Set() : set;
+  }
+
+  function satDepth(a, b) {
+    let depth = Infinity;
+    for (const q of [a, b]) {
+      for (let i = 0; i < 2; i++) {
+        const ex = q[i + 1][0] - q[i][0], ey = q[i + 1][1] - q[i][1];
+        const len = Math.hypot(ex, ey) || 1;
+        const nx = -ey / len, ny = ex / len;
+        let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+        for (const pt of a) { const d = pt[0] * nx + pt[1] * ny; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+        for (const pt of b) { const d = pt[0] * nx + pt[1] * ny; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+        const o = Math.min(a1, b1) - Math.max(a0, b0);
+        if (o <= 0) return 0;
+        depth = Math.min(depth, o);
+      }
+    }
+    return depth;
+  }
+  // How deep a mark (a segment, or a point when both ends are equal) reaches into a box.
+  function markDepth(mk, bx) {
+    const x0 = bx.x0 - mk.pad, y0 = bx.y0 - mk.pad, x1 = bx.x1 + mk.pad, y1 = bx.y1 + mk.pad;
+    let t0 = 0, t1 = 1;
+    const dx = mk.x1 - mk.x0, dy = mk.y1 - mk.y0;
+    const clip = (pp, qq) => {
+      if (pp === 0) return qq >= 0;
+      const r = qq / pp;
+      if (pp < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+      return true;
+    };
+    if (!(clip(-dx, mk.x0 - x0) && clip(dx, x1 - mk.x0) && clip(-dy, mk.y0 - y0) && clip(dy, y1 - mk.y0))) return 0;
+    const tm = (t0 + t1) / 2, mx = mk.x0 + dx * tm, my = mk.y0 + dy * tm;
+    return Math.max(0, Math.min(mx - x0, x1 - mx, my - y0, y1 - my));
+  }
+  function boxGap(a, b) {
+    const gx = Math.max(0, Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1));
+    const gy = Math.max(0, Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1));
+    return Math.hypot(gx, gy);
+  }
+  function markBox(mk) {
+    return { x0: Math.min(mk.x0, mk.x1) - mk.pad, x1: Math.max(mk.x0, mk.x1) + mk.pad,
+             y0: Math.min(mk.y0, mk.y1) - mk.pad, y1: Math.max(mk.y0, mk.y1) + mk.pad };
+  }
+  // The mark a label belongs to: the nearest one that is not a reference line.
+  function ownerMark(t, marks) {
+    let best = null, bestD = Infinity;
+    const bx = t.orig || t;
+    for (const mk of marks) {
+      if (mk.kind === "refline") continue;
+      const d = boxGap(bx, markBox(mk));
+      if (d < bestD) { bestD = d; best = mk; }
+    }
+    return best;
+  }
+
+  const FIT_ROLE = {
+    xtick: "x-axis tick label", ytick: "y-axis tick label", xlabel: "x-axis label", ylabel: "y-axis label",
+    title: "panel title", annotation: "label inside the plot", legend: "legend text", colorbar: "colour-bar text",
+  };
+  function fitReport() {
+    renderAll();
+    const W = state.canvasW, H = state.canvasH, TOL = 1.5;
+    const letter = (i) => (i === null || i === undefined || i < 0) ? "figure" : `Panel ${state.panels[i].letter}`;
+    const findings = [];
+    const texts = fit.texts;
+    // Text drawn inside a plot is clipped to it: only the part inside can touch anything else.
+    const vis = texts.map(t => {
+      if (!t.clip) return t;
+      const r = state.panels[t.panel].rect;
+      return { x0: Math.max(t.x0, r.x), y0: Math.max(t.y0, r.y), x1: Math.min(t.x1, r.x + r.w), y1: Math.min(t.y1, r.y + r.h) };
+    });
+
+    // 1. two pieces of text overlap
+    const groups = new Map();
+    for (let i = 0; i < texts.length; i++) {
+      const a = vis[i];
+      if (a.x1 - a.x0 <= 0 || a.y1 - a.y0 <= 0) continue;
+      for (let j = i + 1; j < texts.length; j++) {
+        const b = vis[j];
+        const ow = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+        const oh = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        if (ow <= TOL || oh <= TOL) continue;
+        const d = Math.min(satDepth(texts[i].quad, texts[j].quad), ow, oh);
+        if (d <= TOL) continue;
+        const key = [texts[i].role, texts[i].panel, texts[j].role, texts[j].panel].join("|");
+        const g = groups.get(key) || { pairs: 0, worst: 0, a: null, b: null, at: null };
+        g.pairs++;
+        if (d > g.worst) {
+          g.worst = d; g.a = texts[i]; g.b = texts[j];
+          g.at = { x: Math.round((Math.max(a.x0, b.x0) + Math.min(a.x1, b.x1)) / 2), y: Math.round((Math.max(a.y0, b.y0) + Math.min(a.y1, b.y1)) / 2) };
+        }
+        groups.set(key, g);
+      }
+    }
+    for (const g of groups.values()) {
+      const same = g.a.role === g.b.role && g.a.panel === g.b.panel;
+      const what = same
+        ? `${FIT_ROLE[g.a.role]}s overlap each other`
+        : `${FIT_ROLE[g.a.role]} overlaps ${g.a.panel === g.b.panel ? "the" : letter(g.b.panel) + "'s"} ${FIT_ROLE[g.b.role]}`;
+      findings.push({
+        kind: "text-overlap", panel: letter(g.a.panel), px: Math.round(g.worst), pairs: g.pairs, where: g.at,
+        message: `${letter(g.a.panel)}: ${what} ("${g.a.text}" and "${g.b.text}", by ${Math.round(g.worst)} px${g.pairs > 1 ? `; ${g.pairs} pairs` : ""}).`,
+      });
+    }
+
+    // 2. text leaves the figure, is cut off at its panel edge, or runs into another panel
+    const edge = new Map();
+    const addEdge = (key, t, px, msg, kind) => {
+      const g = edge.get(key) || { n: 0, worst: 0, t: null, msg, kind };
+      g.n++; if (px > g.worst) { g.worst = px; g.t = t; }
+      edge.set(key, g);
+    };
+    texts.forEach((t, i) => {
+      if (t.clip) {
+        const r = state.panels[t.panel].rect;
+        const out = Math.max(r.x - t.x0, t.x1 - (r.x + r.w), r.y - t.y0, t.y1 - (r.y + r.h));
+        if (out > TOL) addEdge(`clip|${t.panel}`, t, out, "is cut off at the edge of its panel", "panel-edge");
+        return;
+      }
+      const out = Math.max(-t.x0, t.x1 - W, -t.y0, t.y1 - H);
+      if (out > TOL) addEdge(`fig|${t.role}|${t.panel}`, t, out, "runs past the edge of the figure", "figure-edge");
+      for (const [qi, q] of visiblePanels()) {
+        if (qi === t.panel && t.role !== "legend") continue;
+        const r = q.rect;
+        const ow = Math.min(t.x1, r.x + r.w) - Math.max(t.x0, r.x), oh = Math.min(t.y1, r.y + r.h) - Math.max(t.y0, r.y);
+        if (ow > TOL && oh > TOL) addEdge(`into|${t.role}|${t.panel}|${qi}`, t, Math.min(ow, oh), `runs into the plot area of ${letter(qi)}`, "panel-edge");
+      }
+    });
+    for (const g of edge.values()) {
+      findings.push({
+        kind: g.kind, panel: letter(g.t.panel), px: Math.round(g.worst), pairs: g.n,
+        where: { x: Math.round((g.t.x0 + g.t.x1) / 2), y: Math.round((g.t.y0 + g.t.y1) / 2) },
+        message: `${letter(g.t.panel)}: ${FIT_ROLE[g.t.role]} ${g.msg} ("${g.t.text}", by ${Math.round(g.worst)} px${g.n > 1 ? `; ${g.n} labels` : ""}).`,
+      });
+    }
+
+    // 3. text that was cut short with an ellipsis
+    for (const t of texts) {
+      if (!t.truncated) continue;
+      findings.push({
+        kind: "cut-short", panel: letter(t.panel), px: 0, pairs: 1, where: { x: Math.round(t.x0), y: Math.round(t.y0) },
+        message: `${letter(t.panel)}: ${FIT_ROLE[t.role]} is cut short with "…" (shows "${t.text}", full text "${t.full}").`,
+      });
+    }
+
+    // 4. a label inside the plot sits on a mark it does not belong to
+    const over = new Map();
+    for (const t of texts) {
+      if (t.role !== "annotation") continue;
+      const marks = fit.marks.filter(mk => mk.panel === t.panel);
+      const own = ownerMark(t, marks);
+      for (const mk of marks) {
+        if (mk === own) continue;
+        const d = markDepth(mk, t);
+        if (d <= TOL) continue;
+        const key = `${t.panel}|${mk.kind}`;
+        const g = over.get(key) || { n: new Set(), worst: 0, t: null, kind: mk.kind };
+        g.n.add(t); if (d > g.worst) { g.worst = d; g.t = t; }
+        over.set(key, g);
+      }
+    }
+    const MARK_WORD = { refline: "a reference line", line: "a line of another item", point: "a point of another item" };
+    for (const g of over.values()) {
+      findings.push({
+        kind: "label-over-mark", panel: letter(g.t.panel), px: Math.round(g.worst), pairs: g.n.size,
+        where: { x: Math.round((g.t.x0 + g.t.x1) / 2), y: Math.round((g.t.y0 + g.t.y1) / 2) },
+        message: `${letter(g.t.panel)}: label inside the plot crosses ${MARK_WORD[g.kind]} ("${g.t.text}", by ${Math.round(g.worst)} px${g.n.size > 1 ? `; ${g.n.size} labels` : ""}).`,
+      });
+    }
+
+    // 5. several colours and no legend for them in the picture
+    const drawn = fit.legend ? fit.legend.colours : {};
+    for (const [pi, p] of visiblePanels()) {
+      const cols = panelDataColours(p);
+      if (cols.size < 2) continue;
+      const have = new Set(drawn[pi] || []);
+      const missing = [...cols].filter(c => !have.has(c));
+      if (!missing.length) continue;
+      const named = panelLegendEntries(p).length;
+      findings.push({
+        kind: "no-legend", panel: letter(pi), px: 0, pairs: missing.length, where: { x: Math.round(p.rect.x), y: Math.round(p.rect.y) },
+        message: `${letter(pi)}: ${cols.size} colours are used and ${missing.length === cols.size ? "the picture has no legend for them" : `${missing.length} of them (${missing.join(", ")}) are not in the legend`}`
+          + (named ? "." : `${have.size ? "." : "; the figure data names no series for them, so the figure script must name them."}`),
+      });
+    }
+    for (const [pi, n] of Object.entries(fit.markCount)) {
+      if (n > FIT_MAX_MARKS_PER_PANEL) fit.notes.push(`${letter(Number(pi))}: ${n} marks; only the first ${FIT_MAX_MARKS_PER_PANEL} were compared with labels.`);
+    }
+    const byKind = {};
+    for (const f of findings) byKind[f.kind] = (byKind[f.kind] || 0) + 1;
+    return {
+      schema: "lab-figure-fit/v1", stem: SCENE.stem, width: W, height: H, theme: state.theme, embedded: isEmbedded,
+      panels: visiblePanels().map(([i, p]) => ({ letter: p.letter, rect: p.rect })),
+      texts: texts.length, marks: fit.marks.length, legend: fit.legend ? fit.legend.summary : [],
+      findings, counts: byKind, notes: fit.notes.slice(),
+    };
+  }
+
   // ---- Rendering Engine (HiDPI + Adaptive LOD) ---------------------------
   let rafId = null;
   function requestRender() {
@@ -2709,6 +3028,7 @@ __IGV_HTML__
 
   function renderAll() {
     const W = state.canvasW, H = state.canvasH;
+    fitReset();
     ctx.save();
     ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
     ctx.fillStyle = themeColor("--canvas-bg");
@@ -2776,9 +3096,11 @@ __IGV_HTML__
         if (rl.orient === "h") {
           const py = r.y + r.h - (toScale(rl.value, p.yscale) - sy0) * invDy;
           ctx.moveTo(r.x, py); ctx.lineTo(r.x + r.w, py);
+          if (py >= r.y && py <= r.y + r.h) recMark("refline", pIdx, r.x, py, r.x + r.w, py, rl.lw / 2);
         } else {
           const px = r.x + (toScale(rl.value, p.xscale) - sx0) * invDx;
           ctx.moveTo(px, r.y); ctx.lineTo(px, r.y + r.h);
+          if (px >= r.x && px <= r.x + r.w) recMark("refline", pIdx, px, r.y, px, r.y + r.h, rl.lw / 2);
         }
         ctx.stroke();
         ctx.restore();
@@ -2871,6 +3193,12 @@ __IGV_HTML__
               if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
             }
             ctx.stroke();
+            if (n <= 400) {
+              for (let i = 1; i < n; i++) {
+                recMark("line", pIdx, r.x + (sx[i - 1] - sx0) * invDx, r.y + r.h - (sy[i - 1] - sy0) * invDy,
+                  r.x + (sx[i] - sx0) * invDx, r.y + r.h - (sy[i] - sy0) * invDy, l.lw / 2, li);
+              }
+            }
           }
           if (l.marker !== "none" && n <= 20000) {
             ctx.setLineDash([]);
@@ -2980,6 +3308,16 @@ __IGV_HTML__
             }
           }
           ctx.restore();
+          if (n <= FIT_MAX_MARKS_PER_PANEL) {
+            for (let i = 0; i < n; i++) {
+              const vx = sx[i], vy = sy[i];
+              if (vx < xMinS || vx > xMaxS || vy < yMinS || vy > yMaxS) continue;
+              const px = r.x + (vx - sx0) * invDx, py = r.y + r.h - (vy - sy0) * invDy;
+              recMark("point", pIdx, px, py, px, py, singleR !== null ? singleR : radii[i], li);
+            }
+          } else {
+            fit.markCount[pIdx] = (fit.markCount[pIdx] || 0) + n;
+          }
         }
       }
 
@@ -3003,6 +3341,7 @@ __IGV_HTML__
         ctx.textAlign = t.ha === "right" ? "right" : (t.ha === "center" ? "center" : "left");
         ctx.textBaseline = t.va === "top" ? "top" : (t.va === "bottom" ? "bottom" : "middle");
         ctx.fillText(t.text, px, py);
+        recText("annotation", pIdx, t.text, px, py, { clip: true });
         ctx.restore();
       }
 
@@ -3211,6 +3550,7 @@ __IGV_HTML__
         if (px < r.x - 2 || px > r.x + r.w + 2) continue;
         ctx.beginPath(); ctx.moveTo(px, r.y + r.h); ctx.lineTo(px, r.y + r.h + 4); ctx.stroke();
         ctx.fillText(t.label, px, r.y + r.h + 6);
+        recText("xtick", pIdx, t.label, px, r.y + r.h + 6);
       }
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
@@ -3219,6 +3559,7 @@ __IGV_HTML__
         if (py < r.y - 2 || py > r.y + r.h + 2) continue;
         ctx.beginPath(); ctx.moveTo(r.x - 4, py); ctx.lineTo(r.x, py); ctx.stroke();
         ctx.fillText(t.label, r.x - 7, py);
+        recText("ytick", pIdx, t.label, r.x - 7, py);
       }
 
       // Axis labels & panel title
@@ -3228,6 +3569,7 @@ __IGV_HTML__
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
         ctx.fillText(p.xlabel, r.x + r.w / 2, r.y + r.h + 23);
+        recText("xlabel", pIdx, p.xlabel, r.x + r.w / 2, r.y + r.h + 23);
       }
       if (p.ylabel) {
         ctx.save();
@@ -3236,6 +3578,7 @@ __IGV_HTML__
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
         ctx.fillText(p.ylabel, 0, 0);
+        recText("ylabel", pIdx, p.ylabel, r.x - 44, r.y + r.h / 2, { angle: -Math.PI / 2 });
         ctx.restore();
       }
       if (p.title || state.panels.length > 1) {
@@ -3243,6 +3586,7 @@ __IGV_HTML__
         ctx.textBaseline = "bottom";
         ctx.font = "700 12.5px Arial, Helvetica, sans-serif";
         let heading = state.panels.length > 1 ? `${p.letter}. ${p.title || ""}`.trim() : p.title;
+        const fullHeading = heading;
         const maxTitleW = state.panels.length > 1 ? Math.max(36, r.w - 30) : Math.max(60, r.w);
         if (ctx.measureText(heading).width > maxTitleW) {
           while (heading.length > 3 && ctx.measureText(heading + "…").width > maxTitleW) {
@@ -3251,6 +3595,7 @@ __IGV_HTML__
           heading += "…";
         }
         ctx.fillText(heading, r.x, r.y - 7);
+        recText("title", pIdx, heading, r.x, r.y - 7, heading !== fullHeading ? { truncated: true, full: fullHeading } : null);
       }
     }
 
@@ -3279,12 +3624,15 @@ __IGV_HTML__
         ctx.textBaseline = "middle";
         ctx.fillText(fmtNum(cb.vmax), r.x + r.w + 5, r.y + 4);
         ctx.fillText(fmtNum(cb.vmin), r.x + r.w + 5, r.y + r.h - 4);
+        recText("colorbar", null, fmtNum(cb.vmax), r.x + r.w + 5, r.y + 4);
+        recText("colorbar", null, fmtNum(cb.vmin), r.x + r.w + 5, r.y + r.h - 4);
         if (cb.label) {
           ctx.save();
           ctx.translate(r.x + r.w + 36, r.y + r.h / 2);
           ctx.rotate(-Math.PI / 2);
           ctx.textAlign = "center";
           ctx.fillText(cb.label, 0, 0);
+          recText("colorbar", null, cb.label, r.x + r.w + 36, r.y + r.h / 2, { angle: -Math.PI / 2 });
           ctx.restore();
         }
       }
@@ -3808,7 +4156,7 @@ __IGV_HTML__
   }
 
   // ---- Exports (PNG 2x & CSV of Visible/Pinned Points) --------------------
-  function exportPng() {
+  function exportPngDataUrl() {
     const prevDpr = state.dpr;
     if (prevDpr < 2) {
       state.dpr = 2;
@@ -3823,6 +4171,11 @@ __IGV_HTML__
       canvas.height = Math.round(state.canvasH * prevDpr);
       renderAll();
     }
+    return url;
+  }
+
+  function exportPng() {
+    const url = exportPngDataUrl();
     const a = document.createElement("a");
     a.href = url;
     a.download = `${SCENE.stem}_interactive.png`;
@@ -4199,6 +4552,10 @@ __IGV_HTML__
     runSearch,
     selectByToken: (tok) => { applyLinkedTokens([tok], "api", true); requestRender(); return state.linkedMatches.length; },
     markByName: (names) => { const n = markByName(names, "api"); requestRender(); return n; },
+    isReady: () => state.ready === true,
+    fitReport,
+    exportPngDataUrl,
+    setTheme: (theme) => { state.theme = theme; document.documentElement.setAttribute("data-theme", theme); renderAll(); return state.theme; },
     brushRectData: (panelIdx, x0, x1, y0, y1) => { executeBrush(panelIdx, x0, x1, y0, y1); return state.brushedPoints.length; },
     clickNearestToData: (panelIdx, dataX, dataY) => {
       const p = state.panels[panelIdx];
@@ -4243,6 +4600,24 @@ def render_scene_html(scene: dict[str, Any]) -> str:
         .replace("__IGV_HTML__", igv_html)
         .replace("__IGV_JS__", igv_js)
     )
+
+
+def scene_from_html(html_text: str) -> dict[str, Any]:
+    """Read the figure data (the "scene") back out of an interactive figure page.
+
+    Parameters: ``html_text`` -- the text of a figure HTML written by this module.
+    Returns: the scene dictionary, ready for :func:`render_scene_html`.
+
+    Example::
+
+        scene = scene_from_html(open("figures/html/volcano.html").read())
+        open("volcano_remade.html", "w").write(render_scene_html(scene))
+    """
+    m = re.search(r'<script id="figure-scene" type="application/json">', html_text)
+    if m is None:
+        raise ValueError("no embedded figure-scene JSON: not a lab-figure-format interactive figure")
+    scene, _ = json.JSONDecoder().raw_decode(html_text, m.end())
+    return scene
 
 
 def export_interactive_html(
@@ -4369,16 +4744,25 @@ def _cli() -> int:
     """CLI bridge so R/other scripts can compile a scene JSON into standalone HTML."""
     import argparse
     ap = argparse.ArgumentParser(description="Compile a lab-figure-interactive scene JSON into standalone HTML.")
-    ap.add_argument("--scene-json", required=True, help="Input scene JSON file")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--scene-json", help="Input scene JSON file")
+    src.add_argument("--from-html", help="Re-make an existing interactive figure HTML with the current "
+                     "viewer code: its embedded data is reused unchanged")
     ap.add_argument("--out", required=True, help="Output .html path")
     ap.add_argument("--igv-genome", help="Enable IGV bridge for this genome (e.g. mm39, hg38)")
     ap.add_argument("--igv-manifest", help="Optional IGV gallery TSV/JSONL manifest or igver PNG directory")
     ap.add_argument("--igv-config", help="Optional multi-project igv_tracks.json path (bams + gallery_dir)")
     ap.add_argument("--igv-server", help="Optional live igv_locus_server URL (default http://127.0.0.1:8765)")
     args = ap.parse_args()
-    with open(args.scene_json, "r", encoding="utf-8") as fh:
-        scene = json.load(fh)
-    if _IGV_BRIDGE is not None and "igv" not in scene:
+    if args.from_html:
+        if os.path.abspath(args.from_html) == os.path.abspath(args.out):
+            ap.error("--out must be a new file: the input figure is never overwritten")
+        with open(args.from_html, "r", encoding="utf-8") as fh:
+            scene = scene_from_html(fh.read())
+    else:
+        with open(args.scene_json, "r", encoding="utf-8") as fh:
+            scene = json.load(fh)
+    if _IGV_BRIDGE is not None and "igv" not in scene and not args.from_html:
         has_gen = _detect_genomic_columns(scene.get("panels", []))
         if args.igv_genome or args.igv_manifest or args.igv_config or args.igv_server or has_gen:
             spec = {}
