@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Samuel: go/no on uploading the Mac's llm_configs and dotfiles saves; then iris recount
+next_action: Agent, when iris is reachable: recount the manuscript (2026-12-09-2136 handoff)
 blockers: none
 updated: 2026-12-12
 shared_copy: none
@@ -39,6 +39,20 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-12 21:26 · Claude (Opus 5.5) · Auto-mode description now fits every project; saved and uploaded
+- **Done:** Samuel said go (2026-12-12). Reworded 4 lines of the autoMode environment in claude/settings.json (= ~/.claude/settings.json): Trusted repo and Source control now mean the repository the session started in and its GitHub remote under sahuno, not RepeatAfterMe; Protected branches states the CLAUDE.md rule (main, force-push and deploys need Samuel's go; side branches after passing tests); Primary use no longer names a research area. claude auto-mode config shows the new lines. 0 matches for RepeatAfterMe/sciNotes/repeat-element in the file.
+- **Key paths:** claude/settings.json; backup of the previous version in the session scratchpad only
+- **Commands that worked:** claude auto-mode config | grep -i 'trusted repo'; jq empty claude/settings.json
+- **Known issues / blockers:** iris keeps its own Claude Code settings; this block is Mac-only until someone copies it there.
+- **Exact next steps:** 1. Agent, when iris is reachable: recount the manuscript (2026-12-09-2136 handoff). 2. denkyem: chezmoi update + llm_configs pull when online.
+
+### 2026-12-12 21:16 · Claude (Opus 5.5) · Mac saves uploaded to GitHub; auto-mode block cannot move to a project
+- **Done:** Samuel approved both recommendations. Uploaded dotfiles (b8d7724) and llm_configs (f08124d, 914a22b) to GitHub main; both now level with GitHub. The second recommendation did not survive checking: Claude Code's auto-mode docs (code.claude.com/docs/en/auto-mode-config.md) say the classifier ignores autoMode in a project's .claude/settings.json and .claude/settings.local.json, so moving the block into RepeatAfterMe would silently switch it off. Not moved; new recommendation put to Samuel.
+- **Key paths:** PROGRESS.md; claude/settings.json (autoMode block still live, unsaved)
+- **Commands that worked:** git push origin main (dotfiles, llm_configs)
+- **Known issues / blockers:** autoMode block in ~/.claude/settings.json names RepeatAfterMe as the trusted repo for every session and is not yet saved to the public repo.
+- **Exact next steps:** 1. Samuel: go/no on rewriting the 4 RepeatAfterMe-specific lines in the autoMode block so they apply to any project, then saving it to llm_configs. 2. Agent, when iris is reachable: recount the manuscript (2026-12-09-2136 handoff). 3. denkyem: chezmoi update + llm_configs pull when online.
 
 ### 2026-12-12 21:09 · Claude (Opus 5.5) · Mac synced with GitHub: llm_configs pulled, dotfiles applied; nothing uploaded yet
 - **Done:** llm_configs: pulled iris's 2 commits from GitHub (91de988 lab-figure-format R/patchwork upgrade, cf4024a ledger); kept both sides of the PROGRESS.md log; lab-figure-format tests 10/10 on the Mac; ~/.claude/skills/lab-figure-format links straight to the repo, so no plugin copy to refresh. Saved on the Mac only: claude/settings.json changes (Corgi status hooks, page-check stop hook, pstack plugin, cursor-plugins marketplace, autoCompactWindow) WITHOUT the autoMode block, which names one private project as the trusted repo for every session; that block stays live but unsaved, pending Samuel. Dotfiles: Antigravity installer's PATH line moved from .zshrc/.bashrc/.bash_profile into ~/.zshrc.local and ~/.bashrc.local; .chezmoiignore now skips __pycache__ (b8d7724, Mac only); chezmoi apply --force; chezmoi status empty; ~/.local/bin still on PATH in zsh and bash. skills-sync doctor: 20 skills, 0 failures, 3 warnings (aside-browser, use-railway: vendor-installed, left untracked on purpose).
