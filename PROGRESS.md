@@ -5,7 +5,7 @@ owner: Samuel Ahuno
 team: Samuel only
 next_action: Agent, when denkyem is online: chezmoi update + llm_configs pull + plugin update there; on the Mac: pull both repos and update bio-skills to 1.7.1
 blockers: none
-updated: 2026-12-12
+updated: 2026-12-13
 shared_copy: none
 ---
 
@@ -40,6 +40,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-13 16:38 · Claude (Fable 5.2) · lab-figure-format: a host page can ask a figure to mark items by name (side branch gene-links, not uploaded)
+- **Done:** Added message {type: lab-figure-mark, names: [...]} and API markByName() to interactive_html.py: marks every item whose label contains the name as a whole word, ignoring case, and replies with the count. The existing lab-figure-sync message is unchanged. New test with made-up data; documented in SKILL.md. Checked in headless Firefox on a made-up figure: IFNG marks 'Cohort1 treated IFNG' and not IFNGR1; B2 does not mark B2_Mm1a. Needed by Living Manuscripts gene-name links (claim-engine branch gene-links).
+- **Key paths:** science-skills/lab-figure-format/interactive_html.py; science-skills/lab-figure-format/test_lab_figure_format.py; science-skills/lab-figure-format/SKILL.md
+- **Commands that worked:** cd science-skills/lab-figure-format && PATH=~/miniforge3/envs/snakemake/bin:$PATH python -m pytest -q test_lab_figure_format.py (11 pass)
+- **Known issues / blockers:** Figures made before this change ignore the new message; they must be re-made to respond. Branch is local only: this repository is public and uploading was not asked for.
+- **Exact next steps:** 1. Samuel: go/no on uploading (git push -u origin gene-links) and merging. 2. After merge, remove this extra working copy: git worktree remove /data1/greenbab/users/ahunos/projects/llm_configs_gene-links
 
 ### 2026-12-12 22:45 · Claude (Fable 5.2) · Committed and pushed the IGV 3 beta skill notes and bio-skills 1.7.1 (llm_configs + private dotfiles)
 - **Done:** On Samuel's go [user said "commit both and push"]: committed the three IGV skill/plugin files and this ledger to llm_configs `main` (the commit that carries this entry) and the `igv-batch-gallery` note to the private dotfiles `main`, then pushed both. Left out on purpose: untracked `claude/rules/` and `docs/llm_responses/` here, and Samuel's uncommitted `explain-result/SKILL.md` edit in the dotfiles.
