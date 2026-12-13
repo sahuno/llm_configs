@@ -660,3 +660,44 @@ save_figure_4fmt(pw, "pw_test", outdir = "{tmp_path}", width = 9, height = 6, fo
     assert sc["panels"][2]["xlim"][0] > 0.3 and sc["panels"][2]["xlim"][1] > 1.5
     assert sc["panels"][3]["xlim"][1] > 15.0              # coord_flip swapped y->x
 
+
+
+def test_host_page_can_ask_figure_to_mark_items_by_name(tmp_path):
+    """A host page (a manuscript whose text names a gene) can post
+    {type: "lab-figure-mark", names: [...]} and the figure marks every item
+    whose label contains that name as a whole word. Made-up data only."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=figure_size("wide", height=3.2))
+    sc = ax1.scatter([1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 3.0, 4.0], s=18, label="genes")
+    attach_point_data(
+        sc,
+        pd.DataFrame({"gene": ["IFNG", "IFNGR1", "B2", "B2_Mm1a"]}),
+        label_col="gene",
+        link_key="gene",
+    )
+    ax1.set_title("Scatter")
+    ax2.bar([0, 1, 2], [3, 5, 4], color=["#0072B2", "#D55E00", "#999999"])
+    ax2.set_xticks([0, 1, 2])
+    ax2.set_xticklabels(["Cohort1 treated IFNG", "Cohort1 control", "IFNGR1 mRNA"])
+    ax2.set_title("Bars")
+    save_figure(fig, "mark_by_name", outdir=str(tmp_path), verbose=False)
+    plt.close(fig)
+
+    html_path = tmp_path / "html" / "mark_by_name.html"
+    text = html_path.read_text(encoding="utf-8")
+    assert '"lab-figure-mark"' in text and '"lab-figure-marked"' in text
+    assert "function markByName(" in text and "markByName: (names)" in text
+    # the older message for linked figures is still handled
+    assert '"lab-figure-sync"' in text
+
+    node = shutil.which("node")
+    if node:
+        scripts = [
+            m.group(2)
+            for m in re.finditer(r"<script(\s[^>]*)?>(.*?)</script>", text, flags=re.S)
+            if not (m.group(1) and "application/json" in m.group(1))
+        ]
+        for i, js in enumerate(scripts):
+            js_file = tmp_path / f"mark_{i}.js"
+            js_file.write_text(js, encoding="utf-8")
+            r = subprocess.run([node, "--check", str(js_file)], capture_output=True, text=True)
+            assert r.returncode == 0, r.stderr

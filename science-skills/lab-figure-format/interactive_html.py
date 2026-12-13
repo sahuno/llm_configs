@@ -2290,6 +2290,44 @@ __IGV_HTML__
     }
   }
 
+  // Mark every item whose label contains one of `names` as a whole word,
+  // ignoring case: "MDA5" marks "GSE145639 5-AZA MDA5" but "IFNG" does not
+  // mark "IFNGR1", and "B2" does not mark "B2_Mm1a". Unlike
+  // applyLinkedTokens, a name does not also select by a label's first word.
+  // An empty list clears the marks. Returns the number of items marked.
+  function markByName(names, sourceLabel = "") {
+    const wanted = (Array.isArray(names) ? names : [names])
+      .map(v => String(v ?? "").trim().toLowerCase())
+      .filter(v => v.length >= 2);
+    const isWordChar = (c) => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+    const seen = new Set();
+    const matches = [];
+    for (const [key, hits] of state.linkIndex.entries()) {
+      let found = false;
+      for (const w of wanted) {
+        let from = 0;
+        while (!found) {
+          const i = key.indexOf(w, from);
+          if (i < 0) break;
+          if (!isWordChar(key[i - 1]) && !isWordChar(key[i + w.length])) found = true;
+          from = i + 1;
+        }
+        if (found) break;
+      }
+      if (!found) continue;
+      for (const h of hits) {
+        const id = `${h.panelIdx}:${h.kind}:${h.layerIdx}:${h.idx}`;
+        if (!seen.has(id)) { seen.add(id); matches.push(h); }
+      }
+    }
+    state.linkedTokens = wanted;
+    state.linkedSource = wanted.length ? sourceLabel : "";
+    state.linkedMatches = matches;
+    renderLinkedCard();
+    buildLineage();
+    return matches.length;
+  }
+
   function renderLinkedCard() {
     const card = document.getElementById("linked-card");
     const body = document.getElementById("linked-body");
@@ -2433,6 +2471,14 @@ __IGV_HTML__
         renderLinkedCard();
       }
       requestRender();
+    } else if (msg.type === "lab-figure-mark") {
+      // A host page (for example a manuscript whose text names a gene) asks
+      // this figure to mark every item whose label contains that name.
+      const n = markByName(msg.names !== undefined ? msg.names : msg.name, msg.source || "host page");
+      requestRender();
+      try {
+        if (ev.source) ev.source.postMessage({ type: "lab-figure-marked", stem: SCENE.stem, matches: n }, "*");
+      } catch (_) {}
     } else if (msg.type === "lab-figure-theme" && (msg.theme === "light" || msg.theme === "dark")) {
       state.theme = msg.theme;
       document.documentElement.setAttribute("data-theme", msg.theme);
@@ -4152,6 +4198,7 @@ __IGV_HTML__
     resetAll,
     runSearch,
     selectByToken: (tok) => { applyLinkedTokens([tok], "api", true); requestRender(); return state.linkedMatches.length; },
+    markByName: (names) => { const n = markByName(names, "api"); requestRender(); return n; },
     brushRectData: (panelIdx, x0, x1, y0, y1) => { executeBrush(panelIdx, x0, x1, y0, y1); return state.brushedPoints.length; },
     clickNearestToData: (panelIdx, dataX, dataY) => {
       const p = state.panels[panelIdx];

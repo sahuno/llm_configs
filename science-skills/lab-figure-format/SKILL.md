@@ -196,6 +196,12 @@ DOM-per-dot SVG wrappers:
   every panel, broadcasts live selection events (`postMessage`) when paired in
   the Split-Screen Atlas, and appends `#select=<label>&focus=1` deep-links to
   companion figures listed in `linked_figures=[...]`.
+- **Mark by name from a host page:** a page that embeds the figure in a frame
+  can post `{type: "lab-figure-mark", names: ["IFNG"]}` to it. The figure marks
+  every item whose label contains that name as a whole word, ignoring case
+  (`IFNG` marks `Cohort1 treated IFNG`, not `IFNGR1`), and answers with
+  `{type: "lab-figure-marked", matches: N}`. An empty list clears the marks.
+  Living Manuscripts uses this to go from a gene name in the text to its panel.
 - **Lineage & Run Figure Atlas (`build_figure_atlas`):** Pass `upstream=[...]`,
   `script=...`, `linked_figures=[...]`, and `downstream=[...]` to
   `save_figure()` to display provenance inside the Data Inspector. Run
