@@ -1486,9 +1486,11 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
   transition: width 0.18s ease, min-width 0.18s ease;
 }
 .inspector.collapsed {
+  display: none !important;
   width: 0;
   min-width: 0;
   border-left: none;
+  box-shadow: none;
 }
 .inspector-head {
   display: flex;
@@ -1627,6 +1629,7 @@ body.embedded .stage-wrap { padding: 6px; gap: 5px; }
     position: absolute; right: 0; top: 0; bottom: 0; z-index: 30;
     width: 300px; max-width: 82vw; box-shadow: -6px 0 24px rgba(15, 23, 42, 0.22);
   }
+  .inspector.collapsed { display: none !important; width: 0; box-shadow: none; }
 }
 __IGV_CSS__
 </style>
@@ -2010,7 +2013,7 @@ __IGV_HTML__
 
   // DOM refs
   const canvas = document.getElementById("plot-canvas");
-  const ctx = canvas.getContext("2d", { alpha: false });
+  const ctx = canvas.getContext("2d");
   const stageEl = document.getElementById("canvas-stage");
   const overlaysEl = document.getElementById("panel-overlays");
   const legendBar = document.getElementById("legend-bar");
@@ -2502,7 +2505,25 @@ __IGV_HTML__
   // ---- Layout & Coordinate Mapping (Aspect-Preserving, Zero Squish) -------
   function computePanelRects() {
     const W = state.canvasW, H = state.canvasH;
-    const padL = 62, padR = 26, padT = 34, padB = 46;
+    // Dynamically widen left gutter when leftmost panel(s) carry discrete text y-tick labels
+    let maxLeftLblChars = 0;
+    const targetPanels = state.maximizedPanelIdx !== null
+      ? [state.panels[state.maximizedPanelIdx]]
+      : state.panels;
+    let minBboxX = 1;
+    for (const p of targetPanels) minBboxX = Math.min(minBboxX, p.bbox[0]);
+    for (const p of targetPanels) {
+      if (state.maximizedPanelIdx === null && p.bbox[0] > minBboxX + 0.03) continue;
+      if (p.yticks && Array.isArray(p.yticks.labels)) {
+        for (const lb of p.yticks.labels) {
+          if (lb) maxLeftLblChars = Math.max(maxLeftLblChars, String(lb).length);
+        }
+      }
+    }
+    const padL = maxLeftLblChars > 6
+      ? Math.max(66, Math.min(210, Math.round(maxLeftLblChars * 6.4 + 28)))
+      : 62;
+    const padR = 26, padT = 34, padB = 46;
     overlaysEl.innerHTML = "";
 
     if (state.maximizedPanelIdx !== null) {
@@ -4099,7 +4120,7 @@ __IGV_HTML__
     canvas.width = Math.round(state.canvasW * state.dpr);
     canvas.height = Math.round(state.canvasH * state.dpr);
     computePanelRects();
-    requestRender();
+    renderAll();
   }
   window.addEventListener("resize", resizeCanvas);
 
@@ -4305,18 +4326,21 @@ def _cli() -> int:
     ap.add_argument("--out", required=True, help="Output .html path")
     ap.add_argument("--igv-genome", help="Enable IGV bridge for this genome (e.g. mm39, hg38)")
     ap.add_argument("--igv-manifest", help="Optional IGV gallery TSV/JSONL manifest or igver PNG directory")
+    ap.add_argument("--igv-config", help="Optional multi-project igv_tracks.json path (bams + gallery_dir)")
     ap.add_argument("--igv-server", help="Optional live igv_locus_server URL (default http://127.0.0.1:8765)")
     args = ap.parse_args()
     with open(args.scene_json, "r", encoding="utf-8") as fh:
         scene = json.load(fh)
     if _IGV_BRIDGE is not None and "igv" not in scene:
         has_gen = _detect_genomic_columns(scene.get("panels", []))
-        if args.igv_genome or args.igv_manifest or args.igv_server or has_gen:
+        if args.igv_genome or args.igv_manifest or args.igv_config or args.igv_server or has_gen:
             spec = {}
             if args.igv_genome:
                 spec["genome"] = args.igv_genome
             if args.igv_manifest:
                 spec["manifest"] = args.igv_manifest
+            if args.igv_config:
+                spec["config_path"] = args.igv_config
             if args.igv_server:
                 spec["server_url"] = args.igv_server
             igv_p = _IGV_BRIDGE.build_igv_payload(spec or None, html_path=args.out, has_genomic_columns=has_gen or bool(spec))

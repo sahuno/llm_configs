@@ -611,3 +611,52 @@ def test_igv_autodiscover_config_and_portability_checks(tmp_path):
     assert chk3["ok"] is False
     assert any("not found" in w for w in chk3["igv_warnings"])
     plt.close(fig)
+
+
+def test_r_patchwork_multi_panel_and_extended_geoms(tmp_path):
+    """Regression test: lab_figure_format.R must unpack nested patchwork + tile/errorbar/log10/coord_flip."""
+    rscript = shutil.which("Rscript")
+    if not rscript:
+        cand = os.path.expanduser("~/miniforge3/envs/r-env/bin/Rscript")
+        if os.path.exists(cand):
+            rscript = cand
+    if not rscript:
+        pytest.skip("Rscript not available")
+    probe = subprocess.run(
+        [rscript, "-e", "stopifnot(requireNamespace('ggplot2', quietly=TRUE), requireNamespace('patchwork', quietly=TRUE), requireNamespace('jsonlite', quietly=TRUE))"],
+        capture_output=True, text=True,
+    )
+    if probe.returncode != 0:
+        pytest.skip(f"R ggplot2/patchwork/jsonlite missing: {probe.stderr.strip()}")
+
+    r_code = f"""
+suppressPackageStartupMessages({{ library(ggplot2); library(patchwork) }})
+source("{os.path.join(_HERE, 'lab_figure_format.R')}")
+df_bar <- data.frame(arm = c("WT", "KO"), val = c(1.5, 4.2), se = c(0.2, 0.4))
+p1 <- ggplot(df_bar, aes(arm, val, fill = arm)) + geom_col() + geom_errorbar(aes(ymin = val - se, ymax = val + se)) + labs(title = "A. Panel A")
+df_hm <- expand.grid(col = c("M1", "M2"), row = c("C1", "C2")); df_hm$r <- c(-0.4, 0.7, 0.2, -0.3)
+p2 <- ggplot(df_hm, aes(col, row, fill = r)) + geom_tile() + geom_text(aes(label = sprintf("%+.2f", r))) + labs(title = "B. Panel B")
+df_f <- data.frame(s = factor(c("S1", "S2")), hr = c(0.75, 1.45), lo = c(0.55, 1.15), hi = c(0.98, 1.85))
+p3 <- ggplot(df_f, aes(hr, s)) + geom_vline(xintercept = 1) + geom_segment(aes(x = lo, xend = hi, yend = s)) + geom_point() + scale_x_log10() + labs(title = "C. Panel C")
+df_b <- data.frame(g = rep(c("A", "B"), each = 8), y = c(1:8, 11:18))
+p4 <- ggplot(df_b, aes(g, y)) + geom_boxplot() + coord_flip() + labs(title = "D. Panel D")
+pw <- (p1 | p2) / wrap_elements(p3 | p4) + plot_annotation(title = "Patchwork Test")
+save_figure_4fmt(pw, "pw_test", outdir = "{tmp_path}", width = 9, height = 6, formats = c("png", "pdf", "svg", "html"), verbose = FALSE)
+"""
+    res = subprocess.run([rscript, "-e", r_code], capture_output=True, text=True)
+    assert res.returncode == 0, f"R failed:\n{res.stdout}\n{res.stderr}"
+    html_p = tmp_path / "html" / "pw_test.html"
+    assert html_p.exists()
+    ver = verify_interactive_html(str(html_p))
+    assert ver["ok"] is True
+    assert ver["panels"] == 4
+    sc = _extract_scene(html_p)
+    assert sc["title"] == "Patchwork Test"
+    titles = [p["title"] for p in sc["panels"]]
+    assert titles == ["Panel A", "Panel B", "Panel C", "Panel D"]
+    assert sc["panels"][1]["layers"][0]["type"] == "bar"  # GeomTile
+    assert len(sc["panels"][1]["texts"]) == 4             # GeomText
+    assert sc["panels"][2]["xscale"] == "log"
+    assert sc["panels"][2]["xlim"][0] > 0.3 and sc["panels"][2]["xlim"][1] > 1.5
+    assert sc["panels"][3]["xlim"][1] > 15.0              # coord_flip swapped y->x
+

@@ -227,10 +227,18 @@ verify_interactive_html("figures/html/volcano_all_contrasts.html")
 
 R scripts can mint the exact same 4-format output (using the same Canvas HTML
 engine via `interactive_html.py`, with a `plotly::toWebGL` fallback if Python
-is absent):
+is absent). `lab_figure_format.R` recursively unpacks nested `patchwork`
+multi-panel figures (`|`, `/`, `+`, `plot_layout()`, `plot_annotation()`) and
+translates `geom_point`/`jitter`, `geom_line`/`path`, `geom_col`/`bar`/`rect`,
+`geom_tile` heatmaps, `geom_boxplot`, `geom_errorbar`/`errorbarh`/`linerange`/`pointrange`,
+`geom_segment`, `geom_smooth`, `geom_ribbon`/`area`, `geom_hline`/`vline`/`abline`,
+`geom_text`/`label`/`ggrepel`, `coord_flip()`, and `scale_*_log10()`.
+For dense genomics plots (>5,000 points) or click-a-dot IGV bridges, prefer
+Python/Matplotlib + `save_figure()` directly so full DataFrame metadata packs
+into compressed TypedArrays.
 
 ```r
-source("<llm_configs>/science-skills/lab-figure-format/lab_figure_format.R")
+source("~/projects/llm_configs/science-skills/lab-figure-format/lab_figure_format.R")
 save_figure_4fmt(p, "volcano_all_contrasts", outdir = "results/<run>/figures",
                  width = 7.2, height = 5.0, data = df)
 ```
