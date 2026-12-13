@@ -3095,7 +3095,20 @@ __IGV_HTML__
         const sq = q.rect;
         if (!R.panels.includes(q) && sq.y >= R.bottom - 3 && sq.x < x1 && sq.x + sq.w > x0) limit = Math.min(limit, sq.y - topNeed.get(q));
       }
-      const extra = Math.ceil(R.bottom + need - limit);
+      let extra = Math.ceil(R.bottom + need - limit);
+      // When this row would lose more than a quarter of its height, the row
+      // below gives up half of the room (in a narrow frame the upper row was
+      // otherwise squeezed until its own labels collided).
+      const minH = Math.min(...R.panels.map(p => p.rect.h));
+      if (extra > 0.25 * minH) {
+        const below = vis.map(([, q]) => q).filter(q => !R.panels.includes(q)
+          && q.rect.y >= R.bottom - 3 && q.rect.x < x1 && q.rect.x + q.rect.w > x0);
+        if (below.length) {
+          const share = Math.min(Math.ceil(extra / 2), ...below.map(q => Math.round(q.rect.h * 0.3)));
+          for (const q of below) { q.rect.y += share; q.rect.h -= share; }
+          extra -= share;
+        }
+      }
       if (extra > 0) for (const p of R.panels) p.rect.h -= Math.min(extra, Math.round(p.rect.h * 0.5));
       let y = Math.max(...R.panels.map(p => p.rect.y + p.rect.h)) + dec;
       for (const g of R.strips) { g.strip.y = y + 2; y += g.strip.h + 2; }
