@@ -1,5 +1,8 @@
 {
   "cleanupPeriodDays": 36500,
+  "env": {
+    "ENABLE_CODE_SECURITY_REVIEW": "0"
+  },
   "permissions": {
     "defaultMode": "auto"
   },
@@ -15,6 +18,16 @@
             "statusMessage": "ledger: start"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
+          }
+        ]
       }
     ],
     "Stop": [
@@ -28,8 +41,24 @@
           },
           {
             "type": "command",
+            "command": "if [ -x ~/.local/bin/page-check ]; then ~/.local/bin/page-check stop; fi",
+            "timeout": 15,
+            "statusMessage": "page layout: check"
+          },
+          {
+            "type": "command",
             "command": "if [ -x ~/.local/bin/claude-speak ]; then ~/.local/bin/claude-speak stop; fi",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
           }
         ]
       }
@@ -43,6 +72,16 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
+          }
+        ]
       }
     ],
     "Notification": [
@@ -52,6 +91,112 @@
             "type": "command",
             "command": "if [ -x ~/.local/bin/claude-speak ]; then ~/.local/bin/claude-speak notify; fi",
             "timeout": 5
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ -n \"${CORGI_PANE:-}\" ] && [ -n \"${CORGI_SOCKET:-}\" ] && [ -x \"${CORGI_BIN:-}\" ]; then \"$CORGI_BIN\" hook claude; fi",
+            "timeout": 2,
+            "statusMessage": "Reporting to Corgi"
           }
         ]
       }
@@ -74,7 +219,10 @@
     "claude-md-management@claude-plugins-official": true,
     "hookify@claude-plugins-official": true,
     "security-guidance@claude-plugins-official": true,
-    "pyright-lsp@claude-plugins-official": true
+    "pyright-lsp@claude-plugins-official": true,
+    "xcode@claude-plugins-official": false,
+    "independent-study@sahuno": false,
+    "pstack@cursor-plugins": true
   },
   "extraKnownMarketplaces": {
     "openai-codex": {
@@ -100,6 +248,13 @@
         "source": "github",
         "repo": "cathrynlavery/diagram-design"
       }
+    },
+    "cursor-plugins": {
+      "source": {
+        "source": "github",
+        "repo": "cursor/plugins"
+      },
+      "autoUpdate": true
     }
   },
   "effortLevel": "high",
@@ -111,7 +266,11 @@
       "effortLevel": "xhigh"
     },
     "claude-opus-5-5": {
-      "effortLevel": "high"
+      "effortLevel": "high",
+      "autoCompactWindow": "auto"
+    },
+    "claude-fable-5-2": {
+      "autoCompactWindow": "auto"
     }
   },
   "advisorModel": "fable",
@@ -132,8 +291,5 @@
   "preferredNotifChannel": "auto",
   "switchModelsOnFlag": true,
   "agentPushNotifEnabled": true,
-  "voiceEnabled": true,
-  "env": {
-    "ENABLE_CODE_SECURITY_REVIEW": "0"
-  }
+  "voiceEnabled": true
 }
