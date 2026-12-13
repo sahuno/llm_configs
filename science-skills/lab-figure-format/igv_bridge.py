@@ -534,12 +534,12 @@ IGV_DRAWER_CSS = r"""
   flex: 1;
   min-height: 0;
   position: relative;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .igv-canvas {
   display: block;
   width: 100%;
-  height: 100%;
 }
 .igv-img-wrap {
   flex: 1;
@@ -1328,9 +1328,12 @@ IGV_DRAWER_JS = r"""
     if (seq !== igvState.loadSeq) return;
     if (res.payload) {
       igvState.trackData = res.payload;
+      const prevWrap = igvBodyEl.querySelector(".igv-canvas-wrap");
+      const prevScrollTop = prevWrap ? prevWrap.scrollTop : 0;
       igvBodyEl.innerHTML = `<div class="igv-pane"><div class="igv-canvas-wrap"><canvas class="igv-canvas" id="igv-main-canvas"></canvas></div></div>`;
       const cv = document.getElementById("igv-main-canvas");
       renderIgvCanvas(cv, res.payload, win, null);
+      cv.parentElement.scrollTop = prevScrollTop; // keep the reader's place in the track stack across zoom/pan reloads
       const srvMs = res.payload.elapsed_ms !== undefined ? `server ${res.payload.elapsed_ms} ms` : "embedded offline";
       igvLatencyPill.textContent = `${res.kind === "live" ? "Live" : "Embedded"} · ${srvMs}${igvState.lastLatencyMs ? ` · RTT ${igvState.lastLatencyMs} ms` : ""}`;
     } else if (loc.snap && loc.snap.img) {
@@ -1353,12 +1356,32 @@ IGV_DRAWER_JS = r"""
 
   function renderIgvCanvas(cv, payload, viewWin, overrideYmax) {
     if (!cv || !payload) return;
-    const rect = cv.parentElement.getBoundingClientRect();
-    const W = Math.max(260, Math.floor(rect.width));
-    const H = Math.max(120, Math.floor(rect.height));
+    const wrapEl = cv.parentElement;
+    const rulerH = 22;
+    const tracks = payload.tracks || [];
+    const annots = (payload.annotations || []).filter(a => a.features && a.features.length > 0);
+    // Every track gets a readable minimum height; when the stack is taller than
+    // the panel, the canvas grows and the panel scrolls instead of squeezing tracks.
+    const minTrackH = igvState.displayMode === "coverage" ? 46 : 64;
+    const annotRowH = 30;
+    const annotH = annots.length > 0 ? annotRowH * annots.length + 6 : 0;
+    const naturalH = rulerH + tracks.length * minTrackH + annotH + 4;
+    // Grow the drawer to fit the stack (up to 62% of the window) unless the user sized it by hand
+    if (!igvState.userResized && igvDrawerEl) {
+      const chromeH = igvDrawerEl.getBoundingClientRect().height - wrapEl.clientHeight;
+      const wantH = Math.min(Math.floor(window.innerHeight * 0.62), Math.ceil(naturalH + chromeH + 2));
+      if (wantH > igvDrawerEl.getBoundingClientRect().height + 1) {
+        igvDrawerEl.style.height = `${wantH}px`;
+        // The plot above lost height to the drawer: redraw it at its new size
+        if (typeof resizeCanvas === "function") setTimeout(() => resizeCanvas(), 0);
+      }
+    }
+    const W = Math.max(260, Math.floor(wrapEl.clientWidth));
+    const H = Math.max(120, Math.floor(wrapEl.clientHeight), naturalH);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     cv.width = Math.round(W * dpr);
     cv.height = Math.round(H * dpr);
+    cv.style.height = `${H}px`;
     const c = cv.getContext("2d");
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -1379,15 +1402,23 @@ IGV_DRAWER_JS = r"""
     const ws = payload.ws;
     const we = payload.we;
     const span = Math.max(1, we - ws);
-    const leftPad = 112;
+    // Label gutter is as wide as the longest track name needs (within 112-200 px)
+    c.font = "700 10.5px Arial, sans-serif";
+    let nameW = 0;
+    for (const t of tracks) nameW = Math.max(nameW, c.measureText(t.name || "").width);
+    c.font = "600 9.5px Arial, sans-serif";
+    for (const a of annots) nameW = Math.max(nameW, c.measureText(a.name || "").width);
+    const leftPad = Math.max(112, Math.min(200, Math.ceil(nameW) + 18));
+    const fitText = (txt, maxW) => {
+      txt = String(txt || "");
+      if (c.measureText(txt).width <= maxW) return txt;
+      while (txt.length > 1 && c.measureText(txt + "…").width > maxW) txt = txt.slice(0, -1);
+      return txt + "…";
+    };
     const rightPad = 12;
     const plotW = Math.max(80, W - leftPad - rightPad);
     const toX = (pos) => leftPad + ((pos - ws) / span) * plotW;
 
-    const rulerH = 22;
-    const tracks = payload.tracks || [];
-    const annots = (payload.annotations || []).filter(a => a.features && a.features.length > 0);
-    const annotH = annots.length > 0 ? Math.min(48, 18 * annots.length + 6) : 0;
     const trackAreaH = Math.max(50, H - rulerH - annotH - 4);
     const eachH = tracks.length > 0 ? trackAreaH / tracks.length : trackAreaH;
 
@@ -1484,8 +1515,7 @@ IGV_DRAWER_JS = r"""
         c.font = "700 10.5px Arial, sans-serif";
         c.textAlign = "left";
         c.textBaseline = "top";
-        const tname = tr.name.length > 16 ? tr.name.slice(0, 15) + "…" : tr.name;
-        c.fillText(tname, 8, y0 + 5);
+        c.fillText(fitText(tr.name, leftPad - 14), 8, y0 + 5);
         c.fillStyle = muted;
         c.font = "9.5px ui-monospace, Menlo, monospace";
         c.fillText(`[0–${ymax}]${igvState.lockedYmax ? " 🔒" : ""}`, 8, y0 + 19);
@@ -1618,7 +1648,7 @@ IGV_DRAWER_JS = r"""
       // Annotation tracks
       if (annots.length > 0) {
         const ayStart = rulerH + trackAreaH + 2;
-        const aRowH = Math.max(14, (H - ayStart - 2) / annots.length);
+        const aRowH = Math.max(annotRowH, (H - ayStart - 2) / annots.length);
         annots.forEach((an, ai) => {
           const ay = ayStart + ai * aRowH;
           c.fillStyle = laneBg;
@@ -1627,8 +1657,9 @@ IGV_DRAWER_JS = r"""
           c.font = "600 9.5px Arial, sans-serif";
           c.textAlign = "left";
           c.textBaseline = "middle";
-          c.fillText(an.name.slice(0, 16), 8, ay + aRowH / 2);
-          const midY = ay + aRowH / 2;
+          c.fillText(fitText(an.name, leftPad - 14), 8, ay + aRowH / 2);
+          // Bar sits in the lower part of the row so the feature name has clear space above it
+          const midY = ay + aRowH / 2 + 6;
           c.save();
           c.beginPath();
           c.rect(leftPad, ay, plotW, aRowH);
@@ -1655,7 +1686,9 @@ IGV_DRAWER_JS = r"""
               c.font = "9px Arial, sans-serif";
               c.fillStyle = ink;
               c.textAlign = "left";
-              c.fillText(ft.name.slice(0, 22), fx0 + 2, midY - 5.5);
+              c.textBaseline = "alphabetic";
+              c.fillText(fitText(ft.name, Math.max(40, leftPad + plotW - fx0 - 4)), fx0 + 2, midY - 7);
+              c.textBaseline = "middle";
             }
           }
           c.restore();
@@ -1927,6 +1960,8 @@ IGV_DRAWER_JS = r"""
       const mx = ev.clientX - r.left;
       const my = ev.clientY - r.top;
       if (mx < leftPad) return;
+      const canScroll = wrapEl.scrollHeight > wrapEl.clientHeight + 1;
+      if (canScroll && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey) return; // let the panel scroll through tracks
       ev.preventDefault();
       if (ev.shiftKey) {
         // Shift+Wheel scrolls deep read pileup vertically
@@ -2156,6 +2191,7 @@ IGV_DRAWER_JS = r"""
       if (dragY === null) return;
       const nh = Math.max(170, Math.min(window.innerHeight * 0.65, startH + (dragY - ev.clientY)));
       igvDrawerEl.style.height = `${Math.round(nh)}px`;
+      igvState.userResized = true;
     });
     handle.addEventListener("pointerup", () => {
       if (dragY !== null) {

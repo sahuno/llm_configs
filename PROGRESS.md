@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Agent, when iris is reachable: recount the manuscript (2026-12-09-2136 handoff)
+next_action: Samuel: say go to upload the track-panel fix (igv_bridge.py) to GitHub and sync iris; then agent regenerates the affected figure
 blockers: none
 updated: 2026-12-12
 shared_copy: none
@@ -39,6 +39,41 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-12 22:21 · Claude (Fable 5.2) · Interactive figure track panel: tracks no longer squeezed; panel scrolls
+- **Done:** Samuel reported that the read tracks in the click-a-dot track panel were unreadable (snapshot igv_chr14_61538649.png: 7 tracks sharing a strip about 50 px tall, labels on top of each other). Cause: every track got an equal share of a fixed-height panel with no minimum. Fixed in igv_bridge.py: each track has a minimum height (64 px with reads, 46 px coverage-only), the drawing grows to fit all tracks and the panel scrolls; the panel opens taller (up to 62% of the window) unless resized by hand; label column widens to fit the longest track name (112-200 px) with an ellipsis instead of a 16-character cut; annotation rows are 30 px with the feature name above its bar; "Track PNG" now exports the whole stack; scroll position is kept across zoom and pan. Mouse wheel change: when the stack is taller than the panel, a plain wheel scrolls through tracks and Ctrl/Cmd+wheel (or pinch) zooms; when everything fits, the wheel zooms as before.
+- **Key paths:** science-skills/lab-figure-format/igv_bridge.py
+- **Commands that worked:** python3 -m pytest science-skills/ -q (37 passed); headless Chrome on a 7-track + 2-annotation test figure, standalone and inside a 720 px iframe (the height the manuscript page uses, dark theme): track drawing 540 px tall (old code: 172 px standalone, 92 px in a 480 px iframe); about 5 tracks visible at once, the rest by scrolling; plain wheel scrolls, Ctrl+wheel zooms and keeps the scroll position, a hand-resized panel keeps its height after a reload, the plot above redraws at its new size, hover tooltip correct after scrolling, 0 console errors.
+- **Known issues / blockers:** Not saved to version control, not on GitHub, iris or the Claude Science app. Figures already made keep the old behaviour until regenerated; the likely source of the snapshot is ~/Downloads/2026-12-11_EpiRetroEM_B16_mm39_TE_ViralMimicry_draft-0.14.0_68f84df.html (Samuel to confirm). The coordinate ruler scrolls out of view when the stack is scrolled. The two-locus compare view shares the same drawing code but was only checked with one locus pane, not two side by side.
+- **Exact next steps:** 1. Samuel: say go to upload igv_bridge.py to GitHub main and sync iris + Claude Science. 2. Then regenerate the figure the snapshot came from (say which one). 3. Agent, when iris is reachable: chezmoi update there, then recount the manuscript (2026-12-09-2136 handoff).
+
+### 2026-12-12 21:58 · Claude (Fable 5.2) · Large-files rule uploaded to GitHub (dotfiles be68be7)
+- **Done:** Samuel said go (2026-12-12). Pulled one newer dotfiles commit from GitHub first (48dd7bd, Antigravity status line script, a different file), then saved the Large-files rule and its extraction exception as be68be7 and uploaded it to main of sahuno/dotfiles. Mac and GitHub match (git status: main...origin/main, nothing ahead or behind).
+- **Key paths:** ~/.local/share/chezmoi/claude/CLAUDE.md (= ~/.claude/CLAUDE.md)
+- **Commands that worked:** cd ~/.local/share/chezmoi && git pull --rebase --autostash && git add claude/CLAUDE.md && git commit && git push origin main
+- **Known issues / blockers:** iris and denkyem do not have the rule until each runs chezmoi update. 48dd7bd was pulled into the dotfiles source but chezmoi apply was not run on this Mac. Exception not yet tested on a real extraction run. In llm_configs: claude/settings.json model line (opus to fable) and this ledger are uncommitted; ledger-lint still reports the 2 untimed 2026-12-09 headings.
+- **Exact next steps:** 1. Agent, when iris is reachable: chezmoi update there, then recount the manuscript (2026-12-09-2136 handoff). 2. denkyem: chezmoi update + llm_configs pull when online. 3. On the next extraction run, check rows carry page numbers and no page was skipped. 4. After a week, re-measure end-of-first-request size against the 81,027 median.
+
+### 2026-12-12 21:57 · Claude (Fable 5.2) · Large-files rule: exception added for structured data extraction
+- **Done:** Samuel pointed out that he does structured data extraction from PDFs. Added an exception line to the 'Large files' section: extraction reads every page; a helper agent per document writes rows with page number and source text to a file; an independent second read for verification is allowed.
+- **Key paths:** ~/.local/share/chezmoi/claude/CLAUDE.md (= ~/.claude/CLAUDE.md), uncommitted in the private dotfiles on main
+- **Commands that worked:** grep -n 'Exception, structured data extraction' ~/.claude/CLAUDE.md
+- **Known issues / blockers:** Not tested on a real extraction run. Extraction projects that read PDFs through their own tools (for example the antvac reader in democancerVaccineDBAgent) may have project rules that should take precedence; not checked. Dotfiles change still on this Mac only.
+- **Exact next steps:** 1. Samuel: go or no on uploading the dotfiles change to GitHub main. 2. On the next extraction run, check that rows come back with page numbers and that nothing was skipped. 3. Agent, when iris is reachable: recount the manuscript (2026-12-09-2136 handoff). 4. denkyem: chezmoi update + llm_configs pull when online.
+
+### 2026-12-12 21:51 · Claude (Fable 5.2) · Large-files rule added to the global CLAUDE.md
+- **Done:** Samuel said go (2026-12-12). Added a 'Large files' section to the global CLAUDE.md, before the iris section: PDFs over 10 pages by page range or helper agent; more than 3 images go to a helper agent; text files over about 100 KB are searched or read by section. The three size limits are the agent's choice, not measured optima.
+- **Key paths:** ~/.local/share/chezmoi/claude/CLAUDE.md (= ~/.claude/CLAUDE.md, lines 57-62), uncommitted in the private dotfiles on main
+- **Commands that worked:** grep -n -A6 '^## Large files' ~/.claude/CLAUDE.md
+- **Known issues / blockers:** The rule is on this Mac only until the dotfiles change is saved and uploaded to GitHub main (Samuel's go needed); iris and denkyem do not have it. It takes effect in new sessions. claude/settings.json model line (opus to fable) still uncommitted. ledger-lint still reports the 2 untimed 2026-12-09 headings.
+- **Exact next steps:** 1. Samuel: go or no on uploading the dotfiles change to GitHub main. 2. After a week, re-measure end-of-first-request size against the 81,027 median. 3. Agent, when iris is reachable: recount the manuscript (2026-12-09-2136 handoff). 4. denkyem: chezmoi update + llm_configs pull when online.
+
+### 2026-12-12 21:47 · Claude (Fable 5.2) · Start-up size measured: about 56,000 tokens; the growth comes from files read inside the first request
+- **Done:** Samuel asked why the first message uses about 17% of the 1 million tokens. Measured 264 sessions from the last 3 weeks: median 55,999 tokens at the first step (p90 87,525) and 81,027 at the end of the first request (p90 181,583). Claude Code's own breakdown for this folder: skill descriptions about 10k, CLAUDE.md 4.2k. Largest first-request inputs were whole PDFs and screenshots (cvs.pdf read 4 times, TE_plates_1-5_collated.pdf twice). No file was edited by the agent; the one change to claude/settings.json is "model": "opus" to "fable", written when Samuel ran /model at the start of the session.
+- **Key paths:** claude/settings.json (model line, uncommitted); no other file changed
+- **Commands that worked:** claude -p "/context"   # start-up breakdown by category; jq over ~/.claude/projects/*/*.jsonl summing input_tokens + cache_creation_input_tokens + cache_read_input_tokens per step (prefix paths with ./ because folder names start with a dash)
+- **Known issues / blockers:** The headless run reported a 400k window for claude-fable-5-2, not 1M; not checked which window the interactive app uses. Railway tool names are loaded again although the 2026 entry at line ~825 records removing that connector. ledger-lint: 2 errors at lines 106 and 113 (two 2026-12-09 headings have no time of day; the real times are not recorded, so they were left as written).
+- **Exact next steps:** 1. Samuel: say go or no on adding a CLAUDE.md rule that large PDFs and image batches are read by page range or by a helper agent. 2. Samuel: type /context in the app to see which window size the session has. 3. Agent, when iris is reachable: recount the manuscript (2026-12-09-2136 handoff). 4. denkyem: chezmoi update + llm_configs pull when online.
 
 ### 2026-12-12 21:26 · Claude (Opus 5.5) · Auto-mode description now fits every project; saved and uploaded
 - **Done:** Samuel said go (2026-12-12). Reworded 4 lines of the autoMode environment in claude/settings.json (= ~/.claude/settings.json): Trusted repo and Source control now mean the repository the session started in and its GitHub remote under sahuno, not RepeatAfterMe; Protected branches states the CLAUDE.md rule (main, force-push and deploys need Samuel's go; side branches after passing tests); Primary use no longer names a research area. claude auto-mode config shows the new lines. 0 matches for RepeatAfterMe/sciNotes/repeat-element in the file.
