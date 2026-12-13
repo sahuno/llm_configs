@@ -200,7 +200,14 @@ DOM-per-dot SVG wrappers:
   can post `{type: "lab-figure-mark", names: ["IFNG"]}` to it. The figure marks
   every item whose label contains that name as a whole word, ignoring case
   (`IFNG` marks `Cohort1 treated IFNG`, not `IFNGR1`), and answers with
-  `{type: "lab-figure-marked", matches: N}`. An empty list clears the marks.
+  `{type: "lab-figure-marked", matches: N, panels: [...], counts: {...}}`. An
+  empty list clears the marks. Add `panel: "B"` to name the panel the reader
+  chose: that panel gets a frame and full-strength marks, other panels a
+  fainter mark, and the answer adds `panel`, `inPanel` (items marked there)
+  and `panelMarked` (`"items"`; `"title"` when the name stands only in that
+  panel's title or axis label, so only the frame is drawn; `"none"`). The
+  mark colour is the candidate furthest from every series colour of the
+  figure, chosen per theme and returned as `ring`.
   Living Manuscripts uses this to go from a gene name in the text to its panel.
 - **Lineage & Run Figure Atlas (`build_figure_atlas`):** Pass `upstream=[...]`,
   `script=...`, `linked_figures=[...]`, and `downstream=[...]` to

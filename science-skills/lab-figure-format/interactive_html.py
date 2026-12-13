@@ -2042,6 +2042,7 @@ __IGV_HTML__
     linkedTokens: [],
     linkedSource: "",
     linkedMatches: [], // [{panelIdx, kind, layerIdx, idx, axis}]
+    markPanel: null,   // panel index a host page asked to single out, or null
     brushedPoints: [], // [{panelIdx, layerIdx, pointIdx}]
     brushBoxData: null, // {panelIdx, x0, x1, y0, y1}
     interacting: false,
@@ -2335,6 +2336,7 @@ __IGV_HTML__
       for (const t of normTokens(raw)) if (!clean.includes(t)) clean.push(t);
     }
     state.linkedTokens = clean;
+    state.markPanel = null;
     state.linkedSource = sourceLabel;
     const seen = new Set();
     const matches = [];
@@ -2366,7 +2368,94 @@ __IGV_HTML__
   // mark "IFNGR1", and "B2" does not mark "B2_Mm1a". Unlike
   // applyLinkedTokens, a name does not also select by a label's first word.
   // An empty list clears the marks. Returns the number of items marked.
-  function markByName(names, sourceLabel = "") {
+  // The ring that marks a named item must stand out from every series colour
+  // of the figure, in both themes: take the candidate furthest from all of them.
+  const RING_CANDIDATES = {
+    light: ["#c026d3", "#111111", "#6d28d9", "#0e7490", "#be123c", "#15803d"],
+    dark: ["#f0abfc", "#ffffff", "#67e8f9", "#fde047", "#bef264", "#fda4af"],
+  };
+  const ringCache = {};
+  function ringStyle() {
+    const theme = state.theme === "dark" ? "dark" : "light";
+    if (ringCache[theme]) return ringCache[theme];
+    const rgb = (h) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    const used = [];
+    for (const p of state.panels) for (const h of panelDataColours(p, true)) used.push(rgb(h));
+    let best = null;
+    for (const c of RING_CANDIDATES[theme]) {
+      const v = rgb(c);
+      let d = Infinity;
+      for (const u of used) d = Math.min(d, Math.hypot(v[0] - u[0], v[1] - u[1], v[2] - u[2]));
+      if (!best || d > best.d) best = { color: c, d };
+    }
+    // a thin casing in the page's own background tone keeps the ring readable on any fill
+    ringCache[theme] = { color: best.color, casing: theme === "dark" ? "#0b1220" : "#ffffff", distance: Math.round(best.d) };
+    return ringCache[theme];
+  }
+  function strokeMark(draw, strong, lw) {
+    const ring = ringStyle();
+    if (strong) {
+      ctx.globalAlpha = 0.95; ctx.strokeStyle = ring.casing; ctx.lineWidth = lw + 2.4; draw();
+      ctx.globalAlpha = 1.0; ctx.strokeStyle = ring.color; ctx.lineWidth = lw; draw();
+    } else {
+      ctx.globalAlpha = 0.5; ctx.strokeStyle = ring.color; ctx.lineWidth = Math.max(1, lw * 0.5); draw();
+    }
+  }
+  function resolvePanel(which) {
+    if (which === null || which === undefined || which === "") return null;
+    if (typeof which === "number") return state.panels[which] ? which : null;
+    const want = String(which).trim().toLowerCase().replace(/^panel\s+/, "");
+    const i = state.panels.findIndex(p => String(p.letter || "").toLowerCase() === want);
+    return i >= 0 ? i : null;
+  }
+  function hasWord(text, w) {
+    const isWordChar = (c) => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+    const t = String(text || "").toLowerCase();
+    for (let from = 0; ;) {
+      const i = t.indexOf(w, from);
+      if (i < 0) return false;
+      if (!isWordChar(t[i - 1]) && !isWordChar(t[i + w.length])) return true;
+      from = i + 1;
+    }
+  }
+  // How the chosen panel is marked: "items" (rings on its own items), "title"
+  // (the name stands only in its title or axis labels, so the panel is framed),
+  // or "none" (the name is nowhere in that panel).
+  function chosenPanelMark() {
+    const i = state.markPanel;
+    if (i === null) return "";
+    if (state.linkedMatches.some(m => m.panelIdx === i)) return "items";
+    const p = state.panels[i];
+    return state.linkedTokens.some(w => [p.title, p.xlabel, p.ylabel].some(t => hasWord(t, w))) ? "title" : "none";
+  }
+  // The chosen panel gets a frame in the ring colour, so it is the one that stands out.
+  function drawMarkFrame() {
+    const how = chosenPanelMark();
+    if (how !== "items" && how !== "title") return;
+    const r = state.panels[state.markPanel].rect;
+    if (!r) return;
+    ctx.save();
+    strokeMark(() => ctx.strokeRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8), true, 2.2);
+    ctx.restore();
+  }
+  // What is ringed now: asked panel, panels that hold a ringed item, ring colour.
+  function markSummary() {
+    const per = new Map();
+    for (const m of state.linkedMatches) per.set(m.panelIdx, (per.get(m.panelIdx) || 0) + 1);
+    const idxs = [...per.keys()].sort((a, b) => a - b);
+    const chosen = state.markPanel;
+    return {
+      matches: state.linkedMatches.length,
+      panels: idxs.map(i => String(state.panels[i].letter)),
+      counts: Object.fromEntries(idxs.map(i => [String(state.panels[i].letter), per.get(i)])),
+      panel: chosen === null ? "" : String(state.panels[chosen].letter),
+      inPanel: chosen === null ? null : (per.get(chosen) || 0),
+      panelMarked: chosenPanelMark(),
+      ring: ringStyle().color,
+    };
+  }
+
+  function markByName(names, sourceLabel = "", panel = null) {
     const wanted = (Array.isArray(names) ? names : [names])
       .map(v => String(v ?? "").trim().toLowerCase())
       .filter(v => v.length >= 2);
@@ -2394,6 +2483,8 @@ __IGV_HTML__
     state.linkedTokens = wanted;
     state.linkedSource = wanted.length ? sourceLabel : "";
     state.linkedMatches = matches;
+    // the panel the reader chose is the one marked clearly; others get a fainter mark
+    state.markPanel = wanted.length ? resolvePanel(panel) : null;
     renderLinkedCard();
     buildLineage();
     return matches.length;
@@ -2537,6 +2628,7 @@ __IGV_HTML__
         applyLinkedTokens(msg.tokens, msg.sourceStem || "linked figure", false);
       } else {
         state.linkedTokens = [];
+        state.markPanel = null;
         state.linkedMatches = [];
         state.linkedSource = "";
         renderLinkedCard();
@@ -2545,10 +2637,12 @@ __IGV_HTML__
     } else if (msg.type === "lab-figure-mark") {
       // A host page (for example a manuscript whose text names a gene) asks
       // this figure to mark every item whose label contains that name.
-      const n = markByName(msg.names !== undefined ? msg.names : msg.name, msg.source || "host page");
+      // "panel" (a letter) names the panel the reader chose. The answer says
+      // what was ringed: total, panels holding a ring, and the count in the chosen panel.
+      markByName(msg.names !== undefined ? msg.names : msg.name, msg.source || "host page", msg.panel);
       requestRender();
       try {
-        if (ev.source) ev.source.postMessage({ type: "lab-figure-marked", stem: SCENE.stem, matches: n }, "*");
+        if (ev.source) ev.source.postMessage({ type: "lab-figure-marked", stem: SCENE.stem, ...markSummary() }, "*");
       } catch (_) {}
     } else if (msg.type === "lab-figure-theme" && (msg.theme === "light" || msg.theme === "dark")) {
       state.theme = msg.theme;
@@ -4006,7 +4100,9 @@ __IGV_HTML__
           if (m.panelIdx === pIdx && (m.kind === "scatter" || m.kind === "line")) panelPts++;
         }
         const denseLink = panelPts > 400;
-        let drawnRings = 0;
+        // strong marks in the chosen panel (or everywhere when none was chosen), fainter elsewhere
+        const strong = state.markPanel === null || state.markPanel === pIdx;
+        let drawnRings = 0, drawnAny = false;
         const maxRings = denseLink ? 1500 : 4000;
         const step = denseLink && panelPts > maxRings ? Math.max(1, Math.floor(panelPts / maxRings)) : 1;
         let seenPt = 0;
@@ -4020,13 +4116,9 @@ __IGV_HTML__
             const px = r.x + (l.sx[m.idx] - sx0) * invDx;
             const py = r.y + r.h - (l.sy[m.idx] - sy0) * invDy;
             if (px < r.x - 10 || px > r.x + r.w + 10 || py < r.y - 10 || py > r.y + r.h + 10) continue;
-            ctx.strokeStyle = highlightColor;
-            ctx.globalAlpha = denseLink ? 0.55 : 0.95;
-            ctx.lineWidth = denseLink ? 1.25 : 1.9;
-            ctx.beginPath();
-            ctx.arc(px, py, denseLink ? 3.5 : 5.5, 0, Math.PI * 2);
-            ctx.stroke();
-            drawnRings++;
+            strokeMark(() => { ctx.beginPath(); ctx.arc(px, py, denseLink ? 3.5 : 5.5, 0, Math.PI * 2); ctx.stroke(); },
+              strong && !denseLink, denseLink ? 1.25 : 2.1);
+            drawnRings++; drawnAny = true;
           } else if (m.kind === "bar") {
             const b = l.bars[m.idx];
             if (!b) continue;
@@ -4034,10 +4126,8 @@ __IGV_HTML__
             const bx1 = r.x + (toScale(b.x + b.w, p.xscale) - sx0) * invDx;
             const by0 = r.y + r.h - (toScale(b.y, p.yscale) - sy0) * invDy;
             const by1 = r.y + r.h - (toScale(b.y + b.h, p.yscale) - sy0) * invDy;
-            ctx.globalAlpha = 1.0;
-            ctx.strokeStyle = highlightColor;
-            ctx.lineWidth = 2.8;
-            ctx.strokeRect(Math.min(bx0, bx1), Math.min(by0, by1), Math.abs(bx1 - bx0), Math.abs(by1 - by0));
+            strokeMark(() => ctx.strokeRect(Math.min(bx0, bx1), Math.min(by0, by1), Math.abs(bx1 - bx0), Math.abs(by1 - by0)), strong, 2.8);
+            drawnAny = true;
           } else if (m.kind === "heatmap_row" || m.kind === "heatmap_col") {
             const e = l.extent;
             const xA = r.x + (toScale(e[0], p.xscale) - sx0) * invDx;
@@ -4046,18 +4136,16 @@ __IGV_HTML__
             const yB = r.y + r.h - (toScale(e[3], p.yscale) - sy0) * invDy;
             const dx0 = Math.min(xA, xB), dw = Math.abs(xB - xA);
             const dy0 = Math.min(yA, yB), dh = Math.abs(yB - yA);
-            ctx.globalAlpha = 1.0;
-            ctx.strokeStyle = highlightColor;
-            ctx.lineWidth = 2.6;
             if (m.kind === "heatmap_row") {
               const rowH = dh / Math.max(1, l.rows);
               const ry = l.origin === "lower" ? (dy0 + dh - (m.idx + 1) * rowH) : (dy0 + m.idx * rowH);
-              ctx.strokeRect(dx0 + 1, ry + 1, Math.max(2, dw - 2), Math.max(2, rowH - 2));
+              strokeMark(() => ctx.strokeRect(dx0 + 1, ry + 1, Math.max(2, dw - 2), Math.max(2, rowH - 2)), strong, 2.6);
             } else {
               const colW = dw / Math.max(1, l.cols);
               const cx = dx0 + m.idx * colW;
-              ctx.strokeRect(cx + 1, dy0 + 1, Math.max(2, colW - 2), Math.max(2, dh - 2));
+              strokeMark(() => ctx.strokeRect(cx + 1, dy0 + 1, Math.max(2, colW - 2), Math.max(2, dh - 2)), strong, 2.6);
             }
+            drawnAny = true;
           }
         }
         ctx.restore();
@@ -4289,6 +4377,7 @@ __IGV_HTML__
       }
     }
 
+    drawMarkFrame();
     drawLegends(textColor);
 
     // Draw Colorbars (when not maximized)
@@ -4698,6 +4787,7 @@ __IGV_HTML__
     state.selected = null;
     state.pins = [];
     state.linkedTokens = [];
+    state.markPanel = null;
     state.linkedMatches = [];
     state.linkedSource = "";
     state.brushedPoints = [];
@@ -5268,7 +5358,8 @@ __IGV_HTML__
     resetAll,
     runSearch,
     selectByToken: (tok) => { applyLinkedTokens([tok], "api", true); requestRender(); return state.linkedMatches.length; },
-    markByName: (names) => { const n = markByName(names, "api"); requestRender(); return n; },
+    markByName: (names, panel) => { const n = markByName(names, "api", panel); requestRender(); return n; },
+    markSummary: () => markSummary(),
     isReady: () => state.ready === true,
     fitReport,
     exportPngDataUrl,

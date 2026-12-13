@@ -685,7 +685,7 @@ def test_host_page_can_ask_figure_to_mark_items_by_name(tmp_path):
     html_path = tmp_path / "html" / "mark_by_name.html"
     text = html_path.read_text(encoding="utf-8")
     assert '"lab-figure-mark"' in text and '"lab-figure-marked"' in text
-    assert "function markByName(" in text and "markByName: (names)" in text
+    assert "function markByName(" in text and "markByName: (names, panel)" in text
     # the older message for linked figures is still handled
     assert '"lab-figure-sync"' in text
 

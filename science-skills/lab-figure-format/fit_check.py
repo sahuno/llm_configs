@@ -165,6 +165,24 @@ const url = api.exportPngDataUrl();
 return JSON.stringify({url: url, legend: api.lastExportLegend ? api.lastExportLegend() : []});
 """
 
+# Ask the figure, the way a host page does, to mark items by name; its answer is kept on the host window.
+_JS_MARK = """
+window.__marked = null;
+if (!window.__markListener) {
+  window.__markListener = true;
+  window.addEventListener('message', (ev) => { if (ev.data && ev.data.type === 'lab-figure-marked') window.__marked = ev.data; });
+}
+document.getElementById('fig').contentWindow.postMessage(
+  {type: 'lab-figure-mark', names: arguments[0], panel: arguments[1], source: 'fit check'}, '*');
+return true;
+"""
+_JS_MARKED = "return JSON.stringify(window.__marked);"
+# the ring colour depends on the theme, so it is read again after the theme is set
+_JS_MARK_NOW = """
+const api = document.getElementById('fig').contentWindow.__LAB_FIGURE__;
+return JSON.stringify(api.markSummary ? api.markSummary() : null);
+"""
+
 _JS_HIDE = """
 const api = document.getElementById('fig').contentWindow.__LAB_FIGURE__;
 return api.setHiddenSeries ? api.setHiddenSeries(arguments[0]) : -1;
@@ -173,7 +191,7 @@ return api.setHiddenSeries ? api.setHiddenSeries(arguments[0]) : -1;
 
 def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_THEMES,
                   export_dir: str | os.PathLike | None = None, firefox: str | None = None,
-                  hide: list[str] | None = None) -> list[dict]:
+                  hide: list[str] | None = None, mark: tuple | None = None) -> list[dict]:
     """Measure each figure at each frame size and theme in headless Firefox.
 
     Parameters:
@@ -185,6 +203,8 @@ def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_T
         firefox: path to the browser; default is the one on ``PATH``.
         hide: series names to switch off first, as a reader does by clicking
             them in the legend (they must then be left out of the export).
+        mark: ``(names, panel_letter)``; the figure is asked, the way a host page asks,
+            to mark items by name, and its answer is returned as ``marked``.
     Returns: one dict per figure/size/theme with ``figure``, ``frame``, ``theme``,
         ``status`` (``"measured"`` or ``"not-measured"``), ``findings`` (list of
         dicts with ``kind``, ``panel``, ``px``, ``message``), ``counts``, ``notes``.
@@ -247,11 +267,21 @@ def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_T
                 continue
             if hide:
                 m.js(_JS_HIDE, [list(hide)])
+            marked = None
+            if mark:
+                m.js(_JS_MARK, [list(mark[0]), mark[1] if len(mark) > 1 else ""])
+                t_end = time.time() + 5
+                while time.time() < t_end and marked is None:
+                    time.sleep(0.15)
+                    marked = json.loads(m.js(_JS_MARKED))
             first = True
             for (w, h) in sizes:
                 for theme in themes:
                     rep = json.loads(m.js(_JS_MEASURE, [int(w), int(h), theme]))
                     rep.update({"figure": name, "status": "measured"})
+                    if mark:
+                        now = json.loads(m.js(_JS_MARK_NOW))
+                        rep["marked"] = dict(marked or {}, **({"ring": now["ring"]} if now else {}))
                     if first and export_dir:
                         Path(export_dir).mkdir(parents=True, exist_ok=True)
                         exported = json.loads(m.js(_JS_EXPORT))

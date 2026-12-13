@@ -434,3 +434,52 @@ def test_a_value_label_centred_on_its_bar_does_not_slide_to_the_next_bar():
     bar_centre = plot["x"] + plot["w"] * (1.0 - 0.4) / (2.6 - 0.4)
     for b in boxes:
         assert abs((b["x0"] + b["x1"]) / 2 - bar_centre) <= (b["x1"] - b["x0"]) / 2 + 1, b
+
+
+# ---- marking a name for a host page ---------------------------------------------
+
+def _colour_distance(a, b):
+    pa, pb = ([int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in (a, b))
+    return sum((x - y) ** 2 for x, y in zip(pa, pb)) ** 0.5
+
+
+@needs_browser
+def test_mark_ring_contrasts_with_every_series_colour_in_both_themes():
+    # the made-up figure uses the orange the ring used to have (#d55e00)
+    html = IH.render_scene_html(demo_scene())
+    series = set(GROUP_COLOURS) | {c for _, c in CELL_TYPES}
+    for theme in ("light", "dark"):
+        rep = FC.check_figures({"demo": html}, sizes=((860, 720),), themes=(theme,), mark=(["GENEB"], "B"))[0]
+        ring = rep["marked"]["ring"]
+        assert min(_colour_distance(ring, c) for c in series) > 90, (theme, ring)
+
+
+@needs_browser
+def test_chosen_panel_is_the_one_clearly_marked_and_the_answer_says_what_was_ringed(tmp_path):
+    html = IH.render_scene_html(demo_scene())
+    rep = FC.check_figures({"demo": html}, sizes=((860, 720),), themes=("light",), export_dir=tmp_path,
+                           mark=(["GENEB"], "C"))[0]
+    ans = rep["marked"]
+    assert ans["type"] == "lab-figure-marked"
+    assert ans["panel"] == "C" and ans["inPanel"] == 4 and ans["panelMarked"] == "items"
+    assert ans["panels"] == ["B", "C", "D", "E", "F"] and ans["matches"] == 20
+    # in the picture: full-strength ring colour only around panel C; a fainter (blended) mark elsewhere
+    img = plt.imread(rep["export_png"])
+    rgb = np.array([int(ans["ring"][i:i + 2], 16) for i in (1, 3, 5)]) / 255.0
+    exact = np.all(np.abs(img[..., :3] - rgb) < 0.02, axis=-1)
+    xs = np.where(exact)[1] / 2.0                      # the export is drawn at 2x
+    rect = {p["letter"]: p["rect"] for p in rep["panels"]}
+    assert xs.size > 200
+    assert xs.min() >= rect["C"]["x"] - 8 and xs.max() <= rect["C"]["x"] + rect["C"]["w"] + 8
+
+
+@needs_browser
+def test_a_name_that_is_only_in_the_chosen_panels_title_frames_that_panel():
+    html = IH.render_scene_html(demo_scene())
+    # "SET102234" is in the title of panel D only and on no item
+    rep = FC.check_figures({"demo": html}, sizes=((860, 720),), themes=("light",), mark=(["SET102234"], "D"))[0]
+    ans = rep["marked"]
+    assert ans["matches"] == 0 and ans["panels"] == [] and ans["panel"] == "D"
+    assert ans["inPanel"] == 0 and ans["panelMarked"] == "title"
+    rep = FC.check_figures({"demo": html}, sizes=((860, 720),), themes=("light",), mark=(["SET102234"], "B"))[0]
+    assert rep["marked"]["panelMarked"] == "none"
