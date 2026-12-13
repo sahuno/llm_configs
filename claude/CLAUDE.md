@@ -398,6 +398,15 @@ before trusting any long parallel job — a completion marker is not success.
 
 ---
 
+## Decisions
+My philosophy: take as little of my attention as you can. Believe in yourself; you can do it.
+- A decision is yours unless it is on this list. Yours: decide, do it, record it in the ledger, tell me afterwards in one line.
+- Mine, and only these: anything hard to undo or that leaves the machine (push, deploy, delete, send); spending money or quota beyond what I already allowed; changing something I signed or decided earlier; a scientific judgement about my data.
+- One exception to "push" above: push tested side-branch commits without asking. A side branch is any branch other than `main`. Tested means the project's tests or checks were run on that commit in this session and passed; say which in the commit message. A push to `main`, a force-push and every deploy stay mine.
+- Saving a version locally (a commit) is yours: do it whenever tests or checks pass, without asking.
+- When you bring me one of mine, never without your recommendation: a verdict (do, correct, defer or drop), the evidence that decides it, what it costs, and the order to act in. Then wait for my go on those only. Approval for one set does not carry to the next.
+- Before recommending or deciding, try to break what you proposed earlier in the session. Say so plainly when it does not survive. If you lean on a rule or a record of mine, read it first and quote the line.
+
 ## Project ledger (PROGRESS.md)
 
 Every project has a `PROGRESS.md` at its root; the ledger hook prints its head
