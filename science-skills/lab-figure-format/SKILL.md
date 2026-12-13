@@ -215,6 +215,21 @@ DOM-per-dot SVG wrappers:
   1. `attach_point_data(artist, df, label_col="gene")` right after `ax.scatter` / `ax.plot` / `ax.bar`.
   2. `save_figure(fig, stem, data=df)` (or `data={ax: df}` / `data={artist: df}`).
   3. Zero extra code: nearest `ax.text` / `ax.annotate` labels auto-link to their points, and coordinates + series + heatmap cell values are always inspectable.
+- **Legend on the figure itself:** the legend is drawn on the drawing surface,
+  under the panels it explains, so the **PNG 2×** export always carries it. Two
+  colour systems in one figure get two legends, each starting with its panel
+  letters (`A:` and `B–F:`). Click a legend entry to hide or show that series;
+  a hidden series is left out of the exported legend and named in a note there.
+  Legend text is never invented: it comes from named series, from a Matplotlib
+  legend you drew (`ax.legend()` / `fig.legend()`, carried over word for word),
+  or from a category column that the point colours follow one to one. A name
+  the panel already shows as its title or on its own axis gets no entry.
+- **Labels are made to fit before anything is cut:** long panel titles and axis
+  labels wrap, then use smaller type; crowded category tick labels wrap, then
+  slant, then stand upright, the same way across a row of panels; a label inside
+  a plot that sits on another label, on a reference line or on another item's
+  mark is moved to the nearest free spot. Cutting with "…" is the last resort
+  and the fit check always reports it.
 - **Verify the HTML:**
 
 ```python
@@ -229,6 +244,89 @@ verify_interactive_html("figures/html/volcano_all_contrasts.html")
   6-point multi-viewport browser QA checklist in `bio-skills` →
   `analysis-gotchas/references/interactive_html_qa.md`.
 
+## Do the labels fit? (fit check)
+
+Two layers. Layer A is measured and should run on every figure build. Layer B
+is a look by a reviewer, on request and before a release.
+
+### Layer A: measured
+
+```bash
+python3 science-skills/lab-figure-format/fit_check.py figures/html/my_figure.html
+python3 science-skills/lab-figure-format/fit_check.py manuscript.html \
+    --export-png out/png --json out/fit.json      # every figure a manuscript page embeds
+```
+
+It opens each figure in headless Firefox inside a frame, the way a manuscript
+embeds it, at 860 × 720 px (the manuscript frame) and 420 × 720 px (a phone),
+light and dark, and prints each finding in plain words with the panel, the
+position and the size in pixels:
+
+| finding | meaning |
+|---|---|
+| `text-overlap` | two pieces of text are printed over each other |
+| `figure-edge` | text runs past the edge of the figure |
+| `panel-edge` | a label inside a plot is cut off at its panel edge, or outside text runs into another panel |
+| `cut-short` | text was shortened with "…" (by the viewer, or already when the figure was made) |
+| `label-over-mark` | a label crosses a reference line or a line or point of another item |
+| `no-legend` | a panel uses several colours and the picture does not name them |
+
+Exit status: `0` no findings, `1` findings, `2` a figure could not be measured
+(made with older code: re-make it), `3` **not checked** because no browser is
+installed. Never read status 3 as a pass. `--export-png` also saves the figure's
+own PNG export, which is the picture to hand to layer B.
+
+What it does not flag, by design: greys on unnamed layers (error bars, single
+data points over bars), bars whose colour only repeats their own axis position,
+and text over bars or heat-map cells (labels are often put there on purpose).
+
+A figure made before this check can be re-made without re-running its script;
+its stored data is reused unchanged and the input file is never overwritten:
+
+```bash
+python3 science-skills/lab-figure-format/interactive_html.py \
+    --from-html old_figure.html --out new_figure.html
+```
+
+Limits worth knowing. A row of many panels cannot fit a 420 px frame: the check
+reports that honestly, the viewer does not re-flow panels. Only what the figure
+data stores can be shown: a name that was cut when the figure was made and is
+not stored anywhere else stays cut and is reported. Set `"fit": "off"` in a
+scene to switch the fixes and the drawn legend off (used by the tests).
+
+**Static files (PNG, PDF, SVG).** `save_figure()` calls
+`check_figure_legend(fig)` and prints a warning for every axes that uses
+several colours and has no legend. Add `ax.legend()` or `fig.legend()`; the
+same legend then reaches the interactive figure.
+
+### Layer B: visual review
+
+Measurement cannot judge whether a figure reads well. Before a release, or
+when asked, a reviewer (a person, or a separate agent that did not make the
+figure) looks at each exported PNG, whole and then panel by panel, and answers
+this checklist. Each "no" comes back as a fix request naming the panel.
+
+1. **Legend tied to its marks.** Is every colour, line style and marker named,
+   and is it clear which panels each legend belongs to?
+2. **Nothing overlaps or bleeds.** Does any text touch other text, a data mark
+   or a neighbouring panel? Does a label read as if it belonged to the wrong
+   panel?
+3. **Nothing lost.** Is any title, axis label or tick label cut with "…"? Are
+   tick labels missing where the reader needs them?
+4. **Smallest text readable.** Can the smallest text be read at the size the
+   figure will be shown (no smaller than about 5 pt in print)?
+5. **Colours distinguishable.** Can neighbouring colours be told apart, also in
+   grey print and for colour-blind readers? Is the same thing the same colour
+   in every panel, and are different things different colours?
+6. **Smallest mark visible.** Can the thinnest line and smallest point be seen?
+7. **Leader lines and moved labels.** Is it still obvious which mark each label
+   belongs to, including labels the viewer moved (layer A lists them)?
+8. **Says what it shows.** Do the title and axis labels, with units, match the
+   data drawn?
+
+The review ends with **pass**, or a numbered list of fixes; fix and repeat
+until it passes. Record the verdict next to the figure.
+
 ## R / ggplot2 companion
 
 R scripts can mint the exact same 4-format output (using the same Canvas HTML
@@ -239,6 +337,8 @@ translates `geom_point`/`jitter`, `geom_line`/`path`, `geom_col`/`bar`/`rect`,
 `geom_tile` heatmaps, `geom_boxplot`, `geom_errorbar`/`errorbarh`/`linerange`/`pointrange`,
 `geom_segment`, `geom_smooth`, `geom_ribbon`/`area`, `geom_hline`/`vline`/`abline`,
 `geom_text`/`label`/`ggrepel`, `coord_flip()`, and `scale_*_log10()`.
+Category names on axes and line breaks in text labels are passed on in full;
+the viewer makes them fit (see the fit check above).
 For dense genomics plots (>5,000 points) or click-a-dot IGV bridges, prefer
 Python/Matplotlib + `save_figure()` directly so full DataFrame metadata packs
 into compressed TypedArrays.

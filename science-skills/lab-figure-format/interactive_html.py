@@ -363,6 +363,46 @@ def _normalize_linestyle(ls) -> str:
     return "solid"
 
 
+def _extract_legend_entries(legend) -> list[dict[str, str]]:
+    """Read the entries of a Matplotlib legend: its own words and colours.
+
+    Parameters: ``legend`` -- a ``matplotlib.legend.Legend`` or None.
+    Returns: ``[{"label", "color", "kind"}]`` with kind ``box``, ``line`` or ``point``.
+
+    Example::
+
+        _extract_legend_entries(ax.get_legend())   # [{"label": "treated", "color": "#0072b2", "kind": "line"}]
+    """
+    if legend is None:
+        return []
+    handles = getattr(legend, "legend_handles", None) or getattr(legend, "legendHandles", None) or []
+    out: list[dict[str, str]] = []
+    for handle, text in zip(handles, legend.get_texts()):
+        label = _mathtext_to_unicode(text.get_text().strip())
+        if not label:
+            continue
+        colour, kind = None, "box"
+        try:
+            from matplotlib.collections import Collection
+            from matplotlib.lines import Line2D
+            from matplotlib.patches import Patch
+            if isinstance(handle, Line2D):
+                drawn_line = str(handle.get_linestyle()) not in ("None", "none", "", " ")
+                kind = "line" if drawn_line else "point"
+                colour = _color_to_hex(handle.get_color() if drawn_line else handle.get_markerfacecolor())[0]
+            elif isinstance(handle, Patch):
+                colour = _rgba_to_hex(handle.get_facecolor())[0]
+            elif isinstance(handle, Collection):
+                fc = np.atleast_2d(np.asarray(handle.get_facecolor(), dtype=float))
+                if fc.size:
+                    colour, kind = _rgba_to_hex(fc[0])[0], "point"
+        except Exception:
+            colour = None
+        if colour:
+            out.append({"label": label, "color": colour, "kind": kind})
+    return out
+
+
 def _is_colorbar_axes(ax) -> bool:
     if getattr(ax, "_colorbar", None) is not None:
         return True
@@ -1107,6 +1147,7 @@ def extract_figure_scene(
             "layers": layers,
             "reflines": reflines,
             "texts": texts_out,
+            "legend": _extract_legend_entries(ax.get_legend()),
         })
 
     colorbars = [cb for cb in (_extract_colorbar_spec(ax) for ax in cbar_axes) if cb is not None]
@@ -1138,6 +1179,7 @@ def extract_figure_scene(
         "lineage": lineage,
         "entities": _collect_entity_preview(panels),
         "metadata": metadata or {},
+        "legend": [e for lg in getattr(fig, "legends", []) for e in _extract_legend_entries(lg)],
         "panels": panels,
         "colorbars": colorbars,
     }
@@ -2123,6 +2165,7 @@ __IGV_HTML__
           panel.layers.push(l);
         }
       }
+      recoverCutTicks(panel);
       panel.grid = buildSpatialGrid(panel);
       state.panels.push(panel);
     }
@@ -2139,6 +2182,33 @@ __IGV_HTML__
     applyUrlHash();
     state.ready = true;
     requestRender();
+  }
+
+  // Older figures stored axis category names cut with "…". When the same panel's
+  // own data holds exactly one full name starting with the stored part, use it.
+  function recoverCutTicks(panel) {
+    const pool = new Set();
+    for (const l of panel.layers) {
+      if (l.bars) for (const b of l.bars) for (const v of Object.values(b.meta || {})) if (typeof v === "string") pool.add(v);
+      if (l.meta && (l.type === "scatter" || l.type === "line")) {
+        for (const c of Object.values(l.meta)) {
+          if (c.kind === "cat") c.dict.forEach(v => pool.add(String(v)));
+          else if (c.kind === "str" && c.data.length <= 5000) c.data.forEach(v => pool.add(String(v)));
+        }
+      }
+    }
+    for (const axis of ["xticks", "yticks"]) {
+      const spec = panel[axis];
+      if (!spec || !Array.isArray(spec.labels)) continue;
+      const labels = spec.labels.map(lb => {
+        const text = String(lb ?? "");
+        if (!/…$/.test(text)) return text;
+        const stem = text.slice(0, -1);
+        const full = [...pool].filter(v => v.length > stem.length && v.startsWith(stem));
+        return full.length === 1 ? full[0] : text;
+      });
+      panel[axis] = { ...spec, labels };
+    }
   }
 
   // ---- Cross-Panel & Cross-Figure Entity Link Index -----------------------
@@ -2490,6 +2560,9 @@ __IGV_HTML__
   // ---- Legend & Provenance UI --------------------------------------------
   function buildLegend() {
     legendBar.innerHTML = "";
+    // The legend is drawn on the figure itself (and is clickable there), so the
+    // separate row of chips is only kept for scenes that switch the fixes off.
+    if (FIX) { legendBar.classList.add("empty"); return; }
     const seen = new Map();
     for (const p of state.panels) {
       for (const l of p.layers) {
@@ -2576,6 +2649,7 @@ __IGV_HTML__
     if (state.maximizedPanelIdx !== null) {
       const p = state.panels[state.maximizedPanelIdx];
       p.rect = { x: padL, y: padT, w: Math.max(80, W - padL - padR), h: Math.max(80, H - padT - padB) };
+      fitLayout();
       addPanelOverlayButton(p, state.maximizedPanelIdx, true);
       return;
     }
@@ -2600,6 +2674,7 @@ __IGV_HTML__
       const pw = Math.max(80, Math.round(boxW - padL - extraR));
       const ph = Math.max(80, Math.round(boxH - padT - padB));
       p.rect = { x: ox + padL, y: oy + padT, w: pw, h: ph };
+      fitLayout();
       if (state.colorbars.length) {
         state.colorbars[0].rect = { x: p.rect.x + p.rect.w + 14, y: p.rect.y, w: 14, h: p.rect.h };
       }
@@ -2638,8 +2713,10 @@ __IGV_HTML__
         w: Math.max(52, Math.round(nw * innerW)),
         h: Math.max(52, Math.round(nh * innerH)),
       };
-      addPanelOverlayButton(p, idx, false);
+      p.baseRect = { ...p.rect };
     });
+    fitLayout();
+    state.panels.forEach((p, idx) => addPanelOverlayButton(p, idx, false));
     state.colorbars.forEach(cb => {
       const nx = (cb.bbox[0] - minX) / spanX;
       const ny = 1 - ((cb.bbox[1] + cb.bbox[3] - minY) / spanY);
@@ -2651,6 +2728,14 @@ __IGV_HTML__
         w: Math.max(12, Math.round(nw * innerW)),
         h: Math.max(12, Math.round(nh * innerH)),
       };
+      // a colour bar follows the panel it was drawn beside when that panel gave up room
+      for (const p of state.panels) {
+        const b = p.baseRect;
+        if (cb.orientation === "vertical" && b && Math.abs(b.y - cb.rect.y) <= 6 && Math.abs(b.h - cb.rect.h) <= 12) {
+          cb.rect.y = p.rect.y; cb.rect.h = p.rect.h;
+          break;
+        }
+      }
     });
   }
 
@@ -2661,7 +2746,7 @@ __IGV_HTML__
     btn.textContent = isMax ? "⤡" : "⤢";
     btn.title = isMax ? "Restore multi-panel view (Esc)" : `Expand Panel ${panel.letter}`;
     btn.style.left = `${panel.rect.x + panel.rect.w - 26}px`;
-    btn.style.top = `${Math.max(4, panel.rect.y - 26)}px`;
+    btn.style.top = `${Math.max(2, panel.rect.y - 24)}px`;
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       state.maximizedPanelIdx = isMax ? null : idx;
@@ -2691,6 +2776,452 @@ __IGV_HTML__
     const s0 = toScale(panel.ylim[0], panel.yscale);
     const s1 = toScale(panel.ylim[1], panel.yscale);
     return s0 + ((panel.rect.y + panel.rect.h - py) / (panel.rect.h || 1)) * (s1 - s0);
+  }
+
+  // ---- Fit fixes: make labels fit before anything is cut -------------------
+  // Order of preference everywhere: wrap, then smaller type, then turn, and
+  // only as a last resort cut with "…" (which the fit check always reports).
+  // A scene with "fit": "off" keeps one-line labels and no drawn legend.
+  const FIX = SCENE.fit !== "off";
+  const SANS = "Arial, Helvetica, sans-serif";
+  const _tw = new Map();
+  function textW(text, font) {
+    const k = font + "\n" + text;
+    let w = _tw.get(k);
+    if (w === undefined) {
+      const prev = ctx.font;
+      ctx.font = font;
+      w = ctx.measureText(text).width;
+      ctx.font = prev;
+      if (_tw.size > 20000) _tw.clear();
+      _tw.set(k, w);
+    }
+    return w;
+  }
+  function wrapText(text, font, maxW, maxLines) {
+    const words = String(text).split(/\s+/).filter(Boolean);
+    const lines = [];
+    let cur = "";
+    for (const w of words) {
+      const trial = cur ? cur + " " + w : w;
+      if (!cur || textW(trial, font) <= maxW) cur = trial;
+      else { lines.push(cur); cur = w; }
+    }
+    if (cur) lines.push(cur);
+    return { lines, ok: lines.length <= maxLines && lines.every(l => textW(l, font) <= maxW) };
+  }
+  function cutText(text, font, maxW) {
+    let t = String(text);
+    if (textW(t, font) <= maxW) return t;
+    while (t.length > 1 && textW(t + "…", font) > maxW) t = t.slice(0, -1);
+    return t.trimEnd() + "…";
+  }
+  function fitText(text, weight, sizes, maxW, maxLines) {
+    const full = String(text);
+    if (!FIX) {
+      const font = `${weight}${sizes[0]}px ${SANS}`;
+      return { lines: [full], font, px: sizes[0], truncated: false, full };
+    }
+    for (const px of sizes) {
+      const font = `${weight}${px}px ${SANS}`;
+      const w = wrapText(full, font, maxW, maxLines);
+      if (w.ok) return { lines: w.lines, font, px, truncated: false, full };
+    }
+    const px = sizes[sizes.length - 1], font = `${weight}${px}px ${SANS}`;
+    const all = wrapText(full, font, maxW, 1e9).lines;
+    const lines = all.slice(0, maxLines);
+    if (all.length > maxLines) lines[maxLines - 1] = all.slice(maxLines - 1).join(" ") + " …";
+    return { lines: lines.map(l => cutText(l, font, maxW)), font, px, truncated: true, full };
+  }
+
+  function ticksOf(p, r, axis) {
+    const isX = axis === "x";
+    const scale = isX ? p.xscale : p.yscale, lim = isX ? p.xlim : p.ylim, spec = isX ? p.xticks : p.yticks;
+    const s0 = toScale(lim[0], scale), s1 = toScale(lim[1], scale);
+    const lo = Math.min(s0, s1), hi = Math.max(s0, s1);
+    const raw = spec
+      ? spec.pos.map((val, i) => ({ val, label: spec.labels[i] })).filter(t => {
+          const sv = toScale(t.val, scale); return sv >= lo - 1e-6 && sv <= hi + 1e-6;
+        })
+      : niceTicks(lim[0], lim[1], Math.max(3, Math.floor(isX ? r.w / 85 : r.h / 55)), scale);
+    const k = (isX ? r.w : r.h) / ((s1 - s0) || 1);
+    return raw.map(t => ({
+      val: t.val, label: String(t.label ?? ""), srcCut: Boolean(spec) && /…$/.test(String(t.label ?? "")),
+      px: isX ? r.x + (toScale(t.val, scale) - s0) * k : r.y + r.h - (toScale(t.val, scale) - s0) * k,
+    }));
+  }
+  function titlePlan(p, r) {
+    const multi = state.panels.length > 1;
+    const full = multi ? `${p.letter}. ${p.title || ""}`.trim() : (p.title || "");
+    if (!full) return null;
+    const maxW = multi ? Math.max(36, r.w - 30) : Math.max(60, r.w);
+    if (!FIX) {
+      const font = `700 12.5px ${SANS}`;
+      let t = full;
+      if (textW(t, font) > maxW) {
+        while (t.length > 3 && textW(t + "…", font) > maxW) t = t.slice(0, -1);
+        t += "…";
+      }
+      return { lines: [t], font, px: 12.5, truncated: t !== full, full };
+    }
+    // Wrap to the full panel width; only the bottom line stays clear of the
+    // expand button at the panel's top-right corner.
+    const wide = Math.max(maxW, r.w), maxLines = r.w < 130 ? 4 : 3;
+    for (const px of [12.5, 11.5, 10.5]) {
+      const font = `700 ${px}px ${SANS}`;
+      const lines = wrapText(full, font, wide, 9).lines;
+      const tail = wrapText(lines.pop(), font, maxW, 9).lines;
+      const all = lines.concat(tail);
+      if (all.length <= maxLines && all.every((l, k) => textW(l, font) <= (k === all.length - 1 ? maxW : wide))) {
+        return { lines: all, font, px, truncated: false, full };
+      }
+    }
+    return fitText(full, "700 ", [10.5], maxW, maxLines);
+  }
+  // x tick labels that would print over each other: wrap them, else slant them,
+  // else stand them upright, else show every k-th one.
+  function xTickPlan(p, r, ticks) {
+    let font = `11px ${SANS}`;
+    const lh = 13;
+    const inView = ticks.map(t => t.px >= r.x - 2 && t.px <= r.x + r.w + 2);
+    const plan = { mode: "plain", rank: 0, font, h: lh, show: inView.slice(), shown: 0, total: 0 };
+    const idx = ticks.map((_, i) => i).filter(i => inView[i]);
+    plan.total = plan.shown = idx.length;
+    if (!FIX || !idx.length) return plan;
+    const ext = idx.map(i => { const w = textW(ticks[i].label, font); return [ticks[i].px - w / 2, ticks[i].px + w / 2]; });
+    if (!p.xticks) {
+      let last = -Infinity;
+      idx.forEach((i, k) => { if (ext[k][0] - last < 6) { plan.show[i] = false; } else last = ext[k][1]; });
+      return plan;
+    }
+    let clash = ext[0][0] < r.x - 12 || ext[ext.length - 1][1] > r.x + r.w + 12;
+    for (let k = 1; k < ext.length && !clash; k++) clash = ext[k][0] - ext[k - 1][1] < 4;
+    // panels in one row use the same style, the strongest any of them needs
+    const want = Math.max(clash ? 1 : 0, p.xtRank || 0);
+    if (want === 0) return plan;
+    let gap = Infinity;
+    for (let k = 1; k < idx.length; k++) gap = Math.min(gap, ticks[idx[k]].px - ticks[idx[k - 1]].px);
+    if (want === 1) {
+      const edge = 2 * (Math.min(ticks[idx[0]].px - r.x, r.x + r.w - ticks[idx[idx.length - 1]].px) + 12);
+      const slot = Math.max(18, Math.min(Number.isFinite(gap) ? gap - 4 : r.w, edge));
+      for (const px of [11, 10]) {
+        const f = `${px}px ${SANS}`;
+        const wrapped = idx.map(i => wrapText(ticks[i].label, f, slot, 3));
+        if (!wrapped.every(w => w.ok)) continue;
+        plan.mode = "wrap"; plan.rank = 1; plan.font = f;
+        plan.lines = {};
+        idx.forEach((i, k) => { plan.lines[i] = wrapped[k].lines; });
+        plan.h = Math.max(...wrapped.map(w => w.lines.length)) * lh;
+        return plan;
+      }
+    }
+    plan.mode = "rot";
+    plan.rank = 2;
+    plan.angle = -Math.PI / 4;
+    let step = 1;
+    if (want === 3 || gap * Math.SQRT1_2 < 12) {
+      plan.angle = -Math.PI / 2;
+      plan.rank = 3;
+      if (gap < 12) step = Math.ceil(12 / Math.max(gap, 0.5));
+    }
+    const maxLen = 150;
+    plan.labels = {};
+    let longest = 0;
+    idx.forEach((i, k) => {
+      if (k % step !== 0) { plan.show[i] = false; return; }
+      plan.labels[i] = cutText(ticks[i].label, font, maxLen);
+      longest = Math.max(longest, textW(plan.labels[i], font));
+    });
+    plan.shown = Math.ceil(idx.length / step);
+    plan.h = (plan.angle === -Math.PI / 2 ? longest : longest * Math.SQRT1_2 + 9) + 2;
+    return plan;
+  }
+  function yTickPlan(p, r, ticks) {
+    const font = `11px ${SANS}`;
+    const inView = ticks.map(t => t.px >= r.y - 2 && t.px <= r.y + r.h + 2);
+    const plan = { font, show: inView.slice(), maxW: 0, shown: 0, total: 0 };
+    const idx = ticks.map((_, i) => i).filter(i => inView[i]).sort((a, b) => ticks[a].px - ticks[b].px);
+    plan.total = idx.length;
+    if (FIX && idx.length > 1) {
+      if (p.yticks) {
+        let gap = Infinity;
+        for (let k = 1; k < idx.length; k++) gap = Math.min(gap, ticks[idx[k]].px - ticks[idx[k - 1]].px);
+        const step = gap < 12 ? Math.ceil(12 / Math.max(gap, 0.5)) : 1;
+        idx.forEach((i, k) => { if (k % step !== 0) plan.show[i] = false; });
+      } else {
+        let last = -Infinity;
+        idx.forEach(i => { if (ticks[i].px - last < 12) plan.show[i] = false; else last = ticks[i].px; });
+      }
+    }
+    for (const i of idx) if (plan.show[i]) { plan.shown++; plan.maxW = Math.max(plan.maxW, textW(ticks[i].label, font)); }
+    return plan;
+  }
+  const xLabelPlan = (p, r) => fitText(p.xlabel, "600 ", [12, 11, 10], Math.max(60, r.w + 24), 3);
+  const yLabelPlan = (p, r) => fitText(p.ylabel, "600 ", [12, 11, 10], Math.max(60, r.h + 20), 2);
+
+  // ---- Legend drawn on the figure itself, so every export carries it --------
+  function lettersLabel(idxs) {
+    const sorted = idxs.slice().sort((a, b) => a - b);
+    const L = sorted.map(i => state.panels[i].letter);
+    const run = sorted.every((v, k) => k === 0 || v === sorted[k - 1] + 1);
+    if (L.length >= 3 && run) return `${L[0]}–${L[L.length - 1]}`;
+    return L.join(", ");
+  }
+  // Panels whose colours mean the same thing share one legend. Two panels that
+  // use one colour for two things, or one name with two colours, get two legends.
+  function legendGroups(vis) {
+    const norm = (v) => String(v || "").trim().toLowerCase();
+    const groups = [];
+    for (const [i, p] of vis) {
+      // a name the panel already shows as its title or on its own axis needs no legend entry
+      const onAxis = new Set([p.xticks, p.yticks].flatMap(t => (t && t.labels) || []).map(norm));
+      const all = panelLegendEntries(p).filter(e => norm(e.label) !== norm(p.title) && !onAxis.has(norm(e.label)));
+      const hidden = all.filter(e => e.toggle && state.hiddenSeries.has(e.label)).map(e => e.label);
+      const ents = state.exporting ? all.filter(e => !hidden.includes(e.label)) : all;
+      if (!all.length) continue;
+      const fits = (g) => all.every(e =>
+        (!g.byLabel.has(e.label) || g.byLabel.get(e.label) === e.color)
+        && (!g.byColour.has(e.color) || g.byColour.get(e.color) === e.label));
+      let g = groups.find(fits);
+      if (!g) { g = { panels: [], entries: [], hidden: [], byLabel: new Map(), byColour: new Map() }; groups.push(g); }
+      g.panels.push(i);
+      for (const e of all) { g.byLabel.set(e.label, e.color); g.byColour.set(e.color, e.label); }
+      for (const e of ents) if (!g.entries.some(x => x.label === e.label)) g.entries.push(e);
+      for (const h of hidden) if (!g.hidden.includes(h)) g.hidden.push(h);
+    }
+    return groups.filter(g => g.entries.length + g.hidden.length >= 2
+      || g.panels.some(i => panelDataColours(state.panels[i], true).size >= 2));
+  }
+  function legendStrip(g, prefix) {
+    const font = `11.5px ${SANS}`, bold = `700 11.5px ${SANS}`, maxW = Math.max(120, state.canvasW - 16);
+    const items = [];
+    if (prefix) items.push({ type: "prefix", text: `${prefix}:`, w: textW(`${prefix}:`, bold) + 9 });
+    for (const e of g.entries) {
+      const text = cutText(e.label, font, maxW - 34);
+      items.push({ type: "entry", entry: e, text, w: 15 + textW(text, font) + 14, cut: text !== e.label });
+    }
+    if (state.exporting && g.hidden.length) {
+      const text = cutText(`Not drawn (hidden by the reader): ${g.hidden.join(", ")}`, `italic ${font}`, maxW - 8);
+      items.push({ type: "note", text, w: textW(text, `italic ${font}`) + 8, own: true });
+    }
+    const lines = [];
+    let cur = { items: [], w: 0 };
+    for (const it of items) {
+      if (cur.items.length && (cur.w + it.w > maxW || it.own)) { lines.push(cur); cur = { items: [], w: 0 }; }
+      cur.items.push(it);
+      cur.w += it.w;
+    }
+    if (cur.items.length) lines.push(cur);
+    return { lines, h: lines.length * 16 + 4, font, bold, cx: 0, y: 0 };
+  }
+
+  // Give every panel the room its own labels need, taking it from the plot
+  // area and never from a neighbour: rows keep one shared bottom edge.
+  function fitLayout() {
+    const vis = visiblePanels();
+    const W = state.canvasW, H = state.canvasH;
+    state.legendPlan = [];
+    for (const [, p] of vis) { p.leftRoom = p.rect.x - 4; p.xtRank = 0; }
+    if (!FIX) return;
+    const hOver = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x;
+    // 1. room on the left for y tick labels and the y-axis label
+    for (const [, p] of vis) {
+      const r = p.rect;
+      let edge = 4;
+      for (const [, q] of vis) {
+        const sq = q.rect;
+        if (q !== p && sq.x + sq.w <= r.x + 1 && sq.y < r.y + r.h && sq.y + sq.h > r.y) edge = Math.max(edge, sq.x + sq.w + 10);
+      }
+      const yt = yTickPlan(p, r, ticksOf(p, r, "y"));
+      const yl = p.ylabel ? yLabelPlan(p, r) : null;
+      const need = 7 + yt.maxW + (yl ? 7 + yl.lines.length * 14 : 0);
+      if (need > r.x - edge) {
+        const d = Math.min(Math.ceil(need - (r.x - edge)), Math.round(r.w * 0.45));
+        r.x += d; r.w -= d;
+      }
+      p.leftRoom = r.x - edge;
+    }
+    // 2. what each panel needs above (title) and below (ticks, axis label)
+    const rows = [];
+    for (const [, p] of vis) {
+      const b = p.rect.y + p.rect.h;
+      let row = rows.find(R => Math.abs(R.bottom - b) <= 3);
+      if (!row) { row = { bottom: b, panels: [], strips: [] }; rows.push(row); }
+      row.panels.push(p);
+    }
+    for (const R of rows) {
+      const cat = R.panels.filter(p => p.xticks);
+      const rank = Math.max(0, ...cat.map(p => xTickPlan(p, p.rect, ticksOf(p, p.rect, "x")).rank));
+      for (const p of cat) p.xtRank = rank;
+    }
+    const topNeed = new Map(), botNeed = new Map();
+    for (const [, p] of vis) {
+      const r = p.rect;
+      const tp = titlePlan(p, r);
+      topNeed.set(p, tp ? 9 + tp.lines.length * Math.round(tp.px * 1.2) : 0);
+      const xt = xTickPlan(p, r, ticksOf(p, r, "x"));
+      const xl = p.xlabel ? xLabelPlan(p, r) : null;
+      botNeed.set(p, 6 + xt.h + (xl ? 4 + xl.lines.length * Math.round(xl.px * 1.2) : 0) + 3);
+    }
+    for (const [, p] of vis) {
+      const r = p.rect;
+      const hasAbove = vis.some(([, q]) => q !== p && q.rect.y + q.rect.h <= r.y + 1 && hOver(q.rect, r));
+      const d = Math.ceil(topNeed.get(p) + 2 - r.y);
+      if (!hasAbove && d > 0) { const dd = Math.min(d, Math.round(r.h * 0.3)); r.y += dd; r.h -= dd; }
+    }
+    // 3. legends: one strip per colour system, under the lowest row it explains
+    const groups = legendGroups(vis);
+    for (const g of groups) {
+      const gp = g.panels.map(i => state.panels[i]);
+      let row = null;
+      for (const R of rows) if (R.panels.some(p => gp.includes(p)) && (!row || R.bottom > row.bottom)) row = R;
+      const inRow = row.panels.filter(p => gp.includes(p));
+      // say which panels a legend is for unless it is the one legend for all of them
+      g.strip = legendStrip(g, (groups.length > 1 || g.panels.length < vis.length) ? lettersLabel(g.panels) : "");
+      g.strip.cx = (Math.min(...inRow.map(p => p.rect.x)) + Math.max(...inRow.map(p => p.rect.x + p.rect.w))) / 2;
+      row.strips.push(g);
+    }
+    rows.sort((a, b) => a.bottom - b.bottom);
+    for (const R of rows) {
+      const x0 = R.strips.length ? 0 : Math.min(...R.panels.map(p => p.rect.x));
+      const x1 = R.strips.length ? W : Math.max(...R.panels.map(p => p.rect.x + p.rect.w));
+      const dec = Math.max(...R.panels.map(p => botNeed.get(p)));
+      const need = dec + R.strips.reduce((a, g) => a + g.strip.h + 2, 0);
+      let limit = H - 3;
+      for (const [, q] of vis) {
+        const sq = q.rect;
+        if (!R.panels.includes(q) && sq.y >= R.bottom - 3 && sq.x < x1 && sq.x + sq.w > x0) limit = Math.min(limit, sq.y - topNeed.get(q));
+      }
+      const extra = Math.ceil(R.bottom + need - limit);
+      if (extra > 0) for (const p of R.panels) p.rect.h -= Math.min(extra, Math.round(p.rect.h * 0.5));
+      let y = Math.max(...R.panels.map(p => p.rect.y + p.rect.h)) + dec;
+      for (const g of R.strips) { g.strip.y = y + 2; y += g.strip.h + 2; }
+    }
+    state.legendPlan = groups;
+  }
+
+  function drawLegends(textColor) {
+    const W = state.canvasW;
+    fit.legend = { colours: {}, summary: [] };
+    state.legendHits = [];
+    for (const g of state.legendPlan || []) {
+      const st = g.strip;
+      let y = st.y, bx0 = Infinity, bx1 = -Infinity;
+      for (const line of st.lines) {
+        let x = Math.max(8, Math.min(st.cx - line.w / 2, W - 8 - line.w));
+        bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x + line.w);
+        for (const it of line.items) {
+          ctx.save();
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = textColor;
+          if (it.type === "prefix") {
+            ctx.font = st.bold;
+            ctx.fillText(it.text, x, y + 8);
+            recText("legend", g.panels[0], it.text, x, y + 8);
+          } else if (it.type === "note") {
+            ctx.font = `italic ${st.font}`;
+            ctx.globalAlpha = 0.8;
+            ctx.fillText(it.text, x, y + 8);
+            recText("legend", g.panels[0], it.text, x, y + 8);
+          } else {
+            const e = it.entry;
+            const off = e.toggle && state.hiddenSeries.has(e.label);
+            ctx.globalAlpha = off ? 0.35 : 1;
+            ctx.fillStyle = e.color;
+            ctx.strokeStyle = e.color;
+            if (e.kind === "line") {
+              ctx.lineWidth = 2.2;
+              ctx.beginPath(); ctx.moveTo(x, y + 8); ctx.lineTo(x + 11, y + 8); ctx.stroke();
+            } else if (e.kind === "point") {
+              ctx.beginPath(); ctx.arc(x + 5.5, y + 8, 4.5, 0, Math.PI * 2); ctx.fill();
+            } else {
+              ctx.fillRect(x, y + 3, 10, 10);
+            }
+            ctx.fillStyle = textColor;
+            ctx.font = st.font;
+            ctx.fillText(it.text, x + 15, y + 8);
+            const tr = recText("legend", g.panels[0], it.text, x + 15, y + 8, it.cut ? { truncated: true, full: e.label } : null);
+            if (off) {
+              ctx.strokeStyle = textColor; ctx.lineWidth = 1;
+              ctx.beginPath(); ctx.moveTo(x + 15, y + 8.5); ctx.lineTo(tr.x1, y + 8.5); ctx.stroke();
+            }
+            if (e.toggle) state.legendHits.push({ x0: x - 2, y0: y, x1: x + it.w - 8, y1: y + 16, label: e.label });
+          }
+          ctx.restore();
+          x += it.w;
+        }
+        y += 16;
+      }
+      const cols = g.entries.filter(e => !(e.toggle && state.hiddenSeries.has(e.label))).map(e => e.color);
+      for (const i of g.panels) fit.legend.colours[i] = cols;
+      fit.legend.summary.push({
+        panels: lettersLabel(g.panels), entries: g.entries.map(e => e.label), hidden: g.hidden.slice(),
+        x: Math.round(bx0), y: Math.round(st.y), w: Math.round(bx1 - bx0), h: st.h,
+      });
+    }
+  }
+
+  // Labels inside a plot: measure all of them first, then move a label only if
+  // it sits on another label, on a mark that is not its own, or is cut off.
+  function annBox(a, dx, dy) {
+    const x = a.px + dx, y = a.py + dy;
+    const l = a.align === "right" ? x - a.w : (a.align === "center" ? x - a.w / 2 : x);
+    return { x0: l, x1: l + a.w, y0: y - a.asc, y1: y + a.desc };
+  }
+  function placeAnnotations(ann, pIdx, r) {
+    const marks = fit.marks.filter(mk => mk.panel === pIdx);
+    if (!ann.length || ann.length > 300 || ann.length * (marks.length + ann.length) > 250000) return 0;
+    const TOL = 1.5, placed = [];
+    let moved = 0;
+    const clashes = (a, bx, strict) => {
+      const obs = [];
+      if (bx.x0 < r.x - TOL || bx.x1 > r.x + r.w + TOL || bx.y0 < r.y - TOL || bx.y1 > r.y + r.h + TOL) obs.push(null);
+      for (const mk of marks) {
+        if (!strict && mk === a.own) continue;
+        if (markDepth(mk, bx) > TOL) obs.push(markBox(mk));
+      }
+      for (const b of placed) {
+        if (Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0) > TOL && Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0) > TOL) obs.push(b);
+      }
+      return obs;
+    };
+    for (const a of ann) {
+      a.dx = 0; a.dy = 0;
+      const b0 = annBox(a, 0, 0);
+      a.own = ownerMark(b0, marks);
+      const obs = clashes(a, b0, false);
+      if (obs.length) {
+        const cands = [];
+        const ex = b0.x1 > r.x + r.w ? r.x + r.w - 2 - b0.x1 : (b0.x0 < r.x ? r.x + 2 - b0.x0 : 0);
+        const ey = b0.y1 > r.y + r.h ? r.y + r.h - 2 - b0.y1 : (b0.y0 < r.y ? r.y + 2 - b0.y0 : 0);
+        if (ex || ey) cands.push([ex, ey]);
+        const real = obs.filter(Boolean);
+        if (real.length) {
+          cands.push([Math.max(...real.map(o => o.x1)) + 4 - b0.x0, 0], [Math.min(...real.map(o => o.x0)) - 4 - b0.x1, 0]);
+          cands.push([0, Math.min(...real.map(o => o.y0)) - 3 - b0.y1], [0, Math.max(...real.map(o => o.y1)) + 3 - b0.y0]);
+        }
+        // the other side of the marks in the label's own row
+        const rowMarks = marks.filter(mk => mk.kind !== "refline").map(markBox).filter(m => m.y0 < b0.y1 && m.y1 > b0.y0);
+        if (rowMarks.length) {
+          cands.push([Math.min(...rowMarks.map(m => m.x0)) - 6 - b0.x1, 0], [Math.max(...rowMarks.map(m => m.x1)) + 6 - b0.x0, 0]);
+        }
+        const bh = b0.y1 - b0.y0 + 3;
+        for (const [dx, dy] of cands.slice()) cands.push([dx, dy - bh], [dx, dy + bh]);
+        let best = null;
+        for (const strict of [true, false]) {
+          for (const [dx, dy] of cands) {
+            if (clashes(a, annBox(a, dx, dy), strict).length) continue;
+            const d = Math.abs(dx) + Math.abs(dy) * 1.5;
+            if (!best || d < best.d) best = { dx, dy, d };
+          }
+          if (best) break;
+        }
+        if (best) { a.dx = best.dx; a.dy = best.dy; a.orig = b0; moved++; }
+      }
+      placed.push(annBox(a, a.dx, a.dy));
+    }
+    return moved;
   }
 
   // ---- Fit check, layer A: measure what was drawn ---------------------------
@@ -2736,7 +3267,7 @@ __IGV_HTML__
   function isNeutral(hex) {
     if (!/^#[0-9a-f]{6}$/.test(hex)) return false;
     const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
-    return Math.max(r, g, b) - Math.min(r, g, b) < 24;
+    return Math.max(r, g, b) - Math.min(r, g, b) < 40;
   }
 
   // Legend entries a panel can honestly claim: named series, and palette-coloured
@@ -2767,6 +3298,11 @@ __IGV_HTML__
   function panelLegendEntries(p) {
     const out = [], seen = new Set();
     const add = (e) => { if (e.label && !seen.has(e.label)) { seen.add(e.label); out.push(e); } };
+    // a legend the author drew in the static figure comes first, word for word
+    const layerNames = new Set(p.layers.filter(l => l.label && l.has_label !== false).map(l => String(l.label)));
+    for (const e of [].concat(Array.isArray(p.legend) ? p.legend : [], Array.isArray(SCENE.legend) ? SCENE.legend : [])) {
+      if (e && e.label && e.color) add({ label: String(e.label), color: hexNorm(e.color), kind: e.kind || "box", toggle: layerNames.has(String(e.label)) });
+    }
     for (const l of p.layers) {
       if (l.type === "heatmap") continue;
       if (l.label && l.has_label !== false) {
@@ -2782,19 +3318,24 @@ __IGV_HTML__
   // Colours a panel uses for its data. Greys from unnamed layers (error bars,
   // outlines) are left out, and so are bars whose colour only repeats their own
   // axis position, because the axis already names them.
-  function panelDataColours(p) {
+  function panelDataColours(p, all) {
     const set = new Set();
     const named = (l) => Boolean(l.label && l.has_label !== false);
+    const oneColour = (l) => l.type === "line" || l.type === "polygon"
+      || (l.type === "scatter" && l.color.mode === "single")
+      || (l.type === "bar" && new Set(l.bars.map(b => hexNorm(b.fill))).size === 1);
+    let barsOnly = true;
     const put = (c, l) => {
       const h = hexNorm(c);
-      if (h && !(isNeutral(h) && !named(l) && (l.type === "line" || l.type === "polygon"))) set.add(h);
+      if (!h || (isNeutral(h) && !named(l) && oneColour(l))) return;
+      set.add(h);
+      if (l.type !== "bar") barsOnly = false;
     };
     const barPos = new Map(), barCol = new Map();
-    let barsOnly = true;
     for (const l of p.layers) {
-      if (l.type === "line") { put(l.color, l); barsOnly = false; }
+      if (!all && l.label && state.hiddenSeries.has(l.label)) continue;
+      if (l.type === "line") put(l.color, l);
       else if (l.type === "scatter") {
-        barsOnly = false;
         if (l.color.mode === "single") put(l.color.hex, l);
         else if ((l.color.palette || []).length <= 32 && l.colorIdx) {
           const used = new Set(); for (let i = 0; i < l.n; i++) used.add(l.colorIdx[i]);
@@ -2807,7 +3348,7 @@ __IGV_HTML__
           if (!barPos.has(pos)) barPos.set(pos, new Set()); barPos.get(pos).add(h);
           if (!barCol.has(h)) barCol.set(h, new Set()); barCol.get(h).add(pos);
         }
-      } else if (l.type === "polygon") { put(l.fill, l); barsOnly = false; }
+      } else if (l.type === "polygon") put(l.fill, l);
     }
     const direct = barsOnly && barPos.size > 1
       && [...barPos.values()].every(v => v.size === 1) && [...barCol.values()].every(v => v.size === 1);
@@ -2895,6 +3436,7 @@ __IGV_HTML__
         const ow = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
         const oh = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
         if (ow <= TOL || oh <= TOL) continue;
+        if (texts[i].block && texts[i].block === texts[j].block) continue;
         const d = Math.min(satDepth(texts[i].quad, texts[j].quad), ow, oh);
         if (d <= TOL) continue;
         const key = [texts[i].role, texts[i].panel, texts[j].role, texts[j].panel].join("|");
@@ -2910,7 +3452,7 @@ __IGV_HTML__
     for (const g of groups.values()) {
       const same = g.a.role === g.b.role && g.a.panel === g.b.panel;
       const what = same
-        ? `${FIT_ROLE[g.a.role]}s overlap each other`
+        ? `${g.a.role === "annotation" ? "labels inside the plot" : FIT_ROLE[g.a.role] + "s"} overlap each other`
         : `${FIT_ROLE[g.a.role]} overlaps ${g.a.panel === g.b.panel ? "the" : letter(g.b.panel) + "'s"} ${FIT_ROLE[g.b.role]}`;
       findings.push({
         kind: "text-overlap", panel: letter(g.a.panel), px: Math.round(g.worst), pairs: g.pairs, where: g.at,
@@ -2950,11 +3492,17 @@ __IGV_HTML__
     }
 
     // 3. text that was cut short with an ellipsis
+    const cutSeen = new Set();
     for (const t of texts) {
       if (!t.truncated) continue;
+      const ck = `${t.role}|${t.panel}|${t.full === null ? t.text : t.full}`;
+      if (cutSeen.has(ck)) continue;
+      cutSeen.add(ck);
       findings.push({
         kind: "cut-short", panel: letter(t.panel), px: 0, pairs: 1, where: { x: Math.round(t.x0), y: Math.round(t.y0) },
-        message: `${letter(t.panel)}: ${FIT_ROLE[t.role]} is cut short with "…" (shows "${t.text}", full text "${t.full}").`,
+        message: t.full === null
+          ? `${letter(t.panel)}: ${FIT_ROLE[t.role]} was already cut short with "…" when the figure was made ("${t.text}"); the full text is not stored, so re-run the figure script with the current code.`
+          : `${letter(t.panel)}: ${FIT_ROLE[t.role]} is cut short with "…" (shows "${t.text}", full text "${t.full}").`,
       });
     }
 
@@ -2994,8 +3542,10 @@ __IGV_HTML__
       const named = panelLegendEntries(p).length;
       findings.push({
         kind: "no-legend", panel: letter(pi), px: 0, pairs: missing.length, where: { x: Math.round(p.rect.x), y: Math.round(p.rect.y) },
-        message: `${letter(pi)}: ${cols.size} colours are used and ${missing.length === cols.size ? "the picture has no legend for them" : `${missing.length} of them (${missing.join(", ")}) are not in the legend`}`
-          + (named ? "." : `${have.size ? "." : "; the figure data names no series for them, so the figure script must name them."}`),
+        message: `${letter(pi)}: ${cols.size} colours are used and ${missing.length === cols.size ? "the picture has no legend for them" : `${missing.length} of them (${missing.join(", ")}) ${missing.length > 1 ? "are" : "is"} not in the legend`}`
+          + (named || have.size ? "." : (cols.size > 12
+            ? "; this looks like a colour scale, which needs a colour bar, and the figure data carries none."
+            : "; the figure data names no series for them, so the figure script must name them.")),
       });
     }
     for (const [pi, n] of Object.entries(fit.markCount)) {
@@ -3007,7 +3557,7 @@ __IGV_HTML__
       schema: "lab-figure-fit/v1", stem: SCENE.stem, width: W, height: H, theme: state.theme, embedded: isEmbedded,
       panels: visiblePanels().map(([i, p]) => ({ letter: p.letter, rect: p.rect })),
       texts: texts.length, marks: fit.marks.length, legend: fit.legend ? fit.legend.summary : [],
-      findings, counts: byKind, notes: fit.notes.slice(),
+      findings, counts: byKind, notes: fit.notes.slice(), fixes: FIX,
     };
   }
 
@@ -3321,7 +3871,8 @@ __IGV_HTML__
         }
       }
 
-      // Draw panel text annotations
+      // Draw panel text annotations: measure, move the ones that collide, then draw
+      const ann = [];
       for (const t of p.texts) {
         let px, py;
         if (t.coord === "axes") {
@@ -3333,15 +3884,59 @@ __IGV_HTML__
           px = r.x + (svx - sx0) * invDx;
           py = r.y + r.h - (svy - sy0) * invDy;
         }
-        ctx.save();
         const fontPx = Math.max(10, Math.min(16, Math.round(t.size * 1.45)));
-        ctx.font = `${t.italic ? "italic " : ""}${t.bold ? "700 " : ""}${fontPx}px Arial, Helvetica, sans-serif`;
-        ctx.fillStyle = state.theme === "dark" ? textColor : t.color;
-        ctx.globalAlpha = t.alpha;
-        ctx.textAlign = t.ha === "right" ? "right" : (t.ha === "center" ? "center" : "left");
-        ctx.textBaseline = t.va === "top" ? "top" : (t.va === "bottom" ? "bottom" : "middle");
-        ctx.fillText(t.text, px, py);
-        recText("annotation", pIdx, t.text, px, py, { clip: true });
+        const a = {
+          t, px, py, dx: 0, dy: 0, lh: Math.round(fontPx * 1.2),
+          font: `${t.italic ? "italic " : ""}${t.bold ? "700 " : ""}${fontPx}px Arial, Helvetica, sans-serif`,
+          align: t.ha === "right" ? "right" : (t.ha === "center" ? "center" : "left"),
+          baseline: t.va === "top" ? "top" : (t.va === "bottom" ? "bottom" : "middle"),
+        };
+        // Line breaks written by the author are kept. A one-line label wider
+        // than its panel is broken first where older figures stored " · " for a
+        // line break, then between words.
+        a.lines = String(t.text).split("\n");
+        if (FIX && a.lines.length === 1 && textW(a.lines[0], a.font) > r.w - 8) {
+          a.lines = a.lines[0].split(" · ").flatMap(part => wrapText(part, a.font, Math.max(40, r.w - 8), 1e9).lines);
+        }
+        ctx.save();
+        ctx.font = a.font;
+        ctx.textBaseline = a.lines.length > 1 ? "middle" : a.baseline;
+        const m = ctx.measureText(a.lines[0]);
+        a.w = Math.max(...a.lines.map(ln => textW(ln, a.font)));
+        if (a.lines.length > 1) {
+          const hTot = a.lines.length * a.lh;
+          a.asc = a.baseline === "top" ? 0 : (a.baseline === "bottom" ? hTot : hTot / 2);
+          a.desc = hTot - a.asc;
+        } else {
+          a.asc = Number.isFinite(m.actualBoundingBoxAscent) ? m.actualBoundingBoxAscent : 9;
+          a.desc = Number.isFinite(m.actualBoundingBoxDescent) ? m.actualBoundingBoxDescent : 3;
+        }
+        ctx.restore();
+        ann.push(a);
+      }
+      if (FIX) {
+        const nMoved = placeAnnotations(ann, pIdx, r);
+        if (nMoved) fit.notes.push(`Panel ${p.letter}: ${nMoved} label${nMoved > 1 ? "s" : ""} inside the plot moved to clear other marks or labels.`);
+      }
+      for (const a of ann) {
+        ctx.save();
+        ctx.font = a.font;
+        ctx.fillStyle = state.theme === "dark" ? textColor : a.t.color;
+        ctx.globalAlpha = a.t.alpha;
+        ctx.textAlign = a.align;
+        const x = a.px + a.dx, y = a.py + a.dy;
+        if (a.lines.length === 1) {
+          ctx.textBaseline = a.baseline;
+          ctx.fillText(a.lines[0], x, y);
+          recText("annotation", pIdx, a.lines[0], x, y, a.orig ? { clip: true, orig: a.orig } : { clip: true });
+        } else {
+          ctx.textBaseline = "middle";
+          a.lines.forEach((ln, k) => {
+            const ly = y - a.asc + (k + 0.5) * a.lh;
+            ctx.fillText(ln, x, ly);
+            recText("annotation", pIdx, ln, x, ly, a.orig ? { clip: true, orig: a.orig, block: a } : { clip: true, block: a });
+          });
+        }
         ctx.restore();
       }
 
@@ -3532,72 +4127,111 @@ __IGV_HTML__
       ctx.restore(); // end clip
 
       // Draw L-spines (bottom & left) + active panel subtle accent
-      ctx.strokeStyle = (pIdx === state.activePanelIdx && state.panels.length > 1) ? accentColor : axisColor;
-      ctx.lineWidth = (pIdx === state.activePanelIdx && state.panels.length > 1) ? 1.5 : 1.1;
+      const accentSpine = pIdx === state.activePanelIdx && state.panels.length > 1 && !state.exporting;
+      ctx.strokeStyle = accentSpine ? accentColor : axisColor;
+      ctx.lineWidth = accentSpine ? 1.5 : 1.1;
       ctx.beginPath();
       ctx.moveTo(r.x, r.y); ctx.lineTo(r.x, r.y + r.h); ctx.lineTo(r.x + r.w, r.y + r.h);
       ctx.stroke();
 
-      // Tick marks & labels
+      // Tick marks & labels (plans come from the same functions the layout used)
       ctx.fillStyle = axisColor;
       ctx.strokeStyle = axisColor;
       ctx.lineWidth = 1;
-      ctx.font = "11px Arial, Helvetica, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      for (const t of xTicks) {
-        const px = r.x + (toScale(t.val, p.xscale) - sx0) * invDx;
-        if (px < r.x - 2 || px > r.x + r.w + 2) continue;
-        ctx.beginPath(); ctx.moveTo(px, r.y + r.h); ctx.lineTo(px, r.y + r.h + 4); ctx.stroke();
-        ctx.fillText(t.label, px, r.y + r.h + 6);
-        recText("xtick", pIdx, t.label, px, r.y + r.h + 6);
-      }
+      const xtk = ticksOf(p, r, "x"), ytk = ticksOf(p, r, "y");
+      const xtP = xTickPlan(p, r, xtk), ytP = yTickPlan(p, r, ytk);
+      ctx.font = xtP.font;
+      xtk.forEach((t, i) => {
+        if (t.px < r.x - 2 || t.px > r.x + r.w + 2) return;
+        ctx.beginPath(); ctx.moveTo(t.px, r.y + r.h); ctx.lineTo(t.px, r.y + r.h + 4); ctx.stroke();
+        if (!xtP.show[i]) return;
+        if (xtP.mode === "rot") {
+          const lab = xtP.labels[i];
+          ctx.save();
+          ctx.translate(t.px, r.y + r.h + 7);
+          ctx.rotate(xtP.angle);
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(lab, 0, 0);
+          recText("xtick", pIdx, lab, t.px, r.y + r.h + 7,
+            lab !== t.label ? { angle: xtP.angle, truncated: true, full: t.label }
+              : { angle: xtP.angle, truncated: t.srcCut, full: null });
+          ctx.restore();
+        } else {
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          const lines = xtP.mode === "wrap" ? xtP.lines[i] : [t.label];
+          lines.forEach((ln, k) => {
+            ctx.fillText(ln, t.px, r.y + r.h + 6 + k * 13);
+            recText("xtick", pIdx, ln, t.px, r.y + r.h + 6 + k * 13, (t.srcCut && k === lines.length - 1) ? { truncated: true, full: null } : null);
+          });
+        }
+      });
+      if (p.xticks && xtP.shown < xtP.total) fit.notes.push(`Panel ${p.letter}: ${xtP.shown} of ${xtP.total} x-axis tick labels are drawn (too close together); the rest appear when zoomed in.`);
+      const ylP = p.ylabel ? yLabelPlan(p, r) : null;
+      const ylBlock = ylP ? 7 + ylP.lines.length * 14 : 0;
+      const yMaxW = FIX ? Math.max(30, (p.leftRoom ?? (r.x - 4)) - 7 - ylBlock) : Infinity;
+      let yDrawnW = 0;
+      ctx.font = ytP.font;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
-      for (const t of yTicks) {
-        const py = r.y + r.h - (toScale(t.val, p.yscale) - sy0) * invDy;
-        if (py < r.y - 2 || py > r.y + r.h + 2) continue;
-        ctx.beginPath(); ctx.moveTo(r.x - 4, py); ctx.lineTo(r.x, py); ctx.stroke();
-        ctx.fillText(t.label, r.x - 7, py);
-        recText("ytick", pIdx, t.label, r.x - 7, py);
-      }
+      ytk.forEach((t, i) => {
+        if (t.px < r.y - 2 || t.px > r.y + r.h + 2) return;
+        ctx.beginPath(); ctx.moveTo(r.x - 4, t.px); ctx.lineTo(r.x, t.px); ctx.stroke();
+        if (!ytP.show[i]) return;
+        const lab = FIX ? cutText(t.label, ytP.font, yMaxW) : t.label;
+        yDrawnW = Math.max(yDrawnW, textW(lab, ytP.font));
+        ctx.fillText(lab, r.x - 7, t.px);
+        recText("ytick", pIdx, lab, r.x - 7, t.px, lab !== t.label ? { truncated: true, full: t.label } : (t.srcCut ? { truncated: true, full: null } : null));
+      });
+      if (p.yticks && ytP.shown < ytP.total) fit.notes.push(`Panel ${p.letter}: ${ytP.shown} of ${ytP.total} y-axis tick labels are drawn (too close together); the rest appear when zoomed in.`);
 
       // Axis labels & panel title
       ctx.fillStyle = textColor;
-      ctx.font = "600 12px Arial, Helvetica, sans-serif";
       if (p.xlabel) {
+        const xlP = xLabelPlan(p, r);
+        const lh = Math.round(xlP.px * 1.2);
+        ctx.font = xlP.font;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
-        ctx.fillText(p.xlabel, r.x + r.w / 2, r.y + r.h + 23);
-        recText("xlabel", pIdx, p.xlabel, r.x + r.w / 2, r.y + r.h + 23);
+        xlP.lines.forEach((ln, k) => {
+          const y = r.y + r.h + 6 + xtP.h + 4 + k * lh;
+          ctx.fillText(ln, r.x + r.w / 2, y);
+          recText("xlabel", pIdx, ln, r.x + r.w / 2, y, (xlP.truncated && ln.endsWith("…")) ? { truncated: true, full: xlP.full } : null);
+        });
       }
-      if (p.ylabel) {
-        ctx.save();
-        ctx.translate(r.x - 44, r.y + r.h / 2);
-        ctx.rotate(-Math.PI / 2);
-        ctx.textAlign = "center";
-        ctx.textBaseline = "top";
-        ctx.fillText(p.ylabel, 0, 0);
-        recText("ylabel", pIdx, p.ylabel, r.x - 44, r.y + r.h / 2, { angle: -Math.PI / 2 });
-        ctx.restore();
+      if (ylP) {
+        ctx.font = ylP.font;
+        const n = ylP.lines.length;
+        const right = FIX ? r.x - 7 - yDrawnW - 7 : r.x - 32;
+        ylP.lines.forEach((ln, k) => {
+          const cx = right - (n - 1 - k) * 14 - 6;
+          ctx.save();
+          ctx.translate(cx, r.y + r.h / 2);
+          ctx.rotate(-Math.PI / 2);
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(ln, 0, 0);
+          recText("ylabel", pIdx, ln, cx, r.y + r.h / 2,
+            (ylP.truncated && ln.endsWith("…")) ? { angle: -Math.PI / 2, truncated: true, full: ylP.full } : { angle: -Math.PI / 2 });
+          ctx.restore();
+        });
       }
-      if (p.title || state.panels.length > 1) {
+      const ttP = titlePlan(p, r);
+      if (ttP) {
+        const lh = Math.round(ttP.px * 1.2), n = ttP.lines.length;
+        ctx.font = ttP.font;
         ctx.textAlign = "left";
         ctx.textBaseline = "bottom";
-        ctx.font = "700 12.5px Arial, Helvetica, sans-serif";
-        let heading = state.panels.length > 1 ? `${p.letter}. ${p.title || ""}`.trim() : p.title;
-        const fullHeading = heading;
-        const maxTitleW = state.panels.length > 1 ? Math.max(36, r.w - 30) : Math.max(60, r.w);
-        if (ctx.measureText(heading).width > maxTitleW) {
-          while (heading.length > 3 && ctx.measureText(heading + "…").width > maxTitleW) {
-            heading = heading.slice(0, -1);
-          }
-          heading += "…";
-        }
-        ctx.fillText(heading, r.x, r.y - 7);
-        recText("title", pIdx, heading, r.x, r.y - 7, heading !== fullHeading ? { truncated: true, full: fullHeading } : null);
+        ttP.lines.forEach((ln, k) => {
+          const y = r.y - 7 - (n - 1 - k) * lh;
+          ctx.fillText(ln, r.x, y);
+          recText("title", pIdx, ln, r.x, y, (ttP.truncated && ln.endsWith("…")) ? { truncated: true, full: ttP.full } : null);
+        });
       }
     }
+
+    drawLegends(textColor);
 
     // Draw Colorbars (when not maximized)
     if (state.maximizedPanelIdx === null) {
@@ -4156,21 +4790,26 @@ __IGV_HTML__
   }
 
   // ---- Exports (PNG 2x & CSV of Visible/Pinned Points) --------------------
+  // The exported picture is the drawing itself at 2x, legend included. A series
+  // the reader has hidden is left out of the legend and named in a note.
   function exportPngDataUrl() {
-    const prevDpr = state.dpr;
-    if (prevDpr < 2) {
-      state.dpr = 2;
-      canvas.width = Math.round(state.canvasW * 2);
-      canvas.height = Math.round(state.canvasH * 2);
-      renderAll();
-    }
+    const prevDpr = state.dpr, prevHover = state.hovered;
+    state.exporting = true;
+    state.hovered = null;
+    state.dpr = Math.max(2, prevDpr);
+    canvas.width = Math.round(state.canvasW * state.dpr);
+    canvas.height = Math.round(state.canvasH * state.dpr);
+    computePanelRects();
+    renderAll();
     const url = canvas.toDataURL("image/png");
-    if (prevDpr < 2) {
-      state.dpr = prevDpr;
-      canvas.width = Math.round(state.canvasW * prevDpr);
-      canvas.height = Math.round(state.canvasH * prevDpr);
-      renderAll();
-    }
+    state.lastExportLegend = fit.legend ? fit.legend.summary : [];
+    state.exporting = false;
+    state.hovered = prevHover;
+    state.dpr = prevDpr;
+    canvas.width = Math.round(state.canvasW * prevDpr);
+    canvas.height = Math.round(state.canvasH * prevDpr);
+    computePanelRects();
+    renderAll();
     return url;
   }
 
@@ -4318,6 +4957,9 @@ __IGV_HTML__
     }
 
     // Hover hit test + accurate context-aware cursor
+    const onLegend = legendHitAt(pos);
+    canvas.style.cursor = onLegend ? "pointer" : "";
+    canvas.title = onLegend ? "Click to show or hide this series" : "";
     const inPanel = panelAt(pos.x, pos.y) >= 0;
     const hit = inPanel ? hitTest(pos.x, pos.y) : null;
     const changed = (hit?.pointIdx !== state.hovered?.pointIdx) || (hit?.layerIdx !== state.hovered?.layerIdx) || (hit?.panelIdx !== state.hovered?.panelIdx);
@@ -4386,6 +5028,23 @@ __IGV_HTML__
       }
       requestRender();
     }
+  });
+
+  function legendHitAt(pos) {
+    for (const h of state.legendHits || []) {
+      if (pos.x >= h.x0 && pos.x <= h.x1 && pos.y >= h.y0 && pos.y <= h.y1) return h;
+    }
+    return null;
+  }
+  function toggleSeries(label, hide) {
+    const off = hide === undefined ? !state.hiddenSeries.has(label) : Boolean(hide);
+    if (off) state.hiddenSeries.add(label); else state.hiddenSeries.delete(label);
+    computePanelRects();
+    requestRender();
+  }
+  canvas.addEventListener("click", (e) => {
+    const hit = legendHitAt(canvasPos(e));
+    if (hit) toggleSeries(hit.label);
   });
 
   canvas.addEventListener("pointerleave", () => {
@@ -4555,6 +5214,13 @@ __IGV_HTML__
     isReady: () => state.ready === true,
     fitReport,
     exportPngDataUrl,
+    lastExportLegend: () => state.lastExportLegend || [],
+    setHiddenSeries: (labels) => {
+      state.hiddenSeries = new Set(labels || []);
+      computePanelRects();
+      renderAll();
+      return state.hiddenSeries.size;
+    },
     setTheme: (theme) => { state.theme = theme; document.documentElement.setAttribute("data-theme", theme); renderAll(); return state.theme; },
     brushRectData: (panelIdx, x0, x1, y0, y1) => { executeBrush(panelIdx, x0, x1, y0, y1); return state.brushedPoints.length; },
     clickNearestToData: (panelIdx, dataX, dataY) => {

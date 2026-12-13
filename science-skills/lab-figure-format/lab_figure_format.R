@@ -394,11 +394,13 @@
     y_max_lbl <- if (box[1L] > 0.25) 26L else 32L
     xticks_raw <- .extract_discrete_ticks(pp$x, max_len = x_max_lbl)
     yticks_raw <- .extract_discrete_ticks(pp$y, max_len = y_max_lbl)
-    xticks <- if (!is.null(xticks_raw)) list(pos = xticks_raw$pos, labels = xticks_raw$labels) else NULL
+    # Full category names go to the viewer, which wraps or turns them to fit;
+    # cutting them here with an ellipsis lost text the reader could not get back.
+    xticks <- if (!is.null(xticks_raw)) list(pos = xticks_raw$pos, labels = I(xticks_raw$full_labels)) else NULL
     yticks <- if (hide_inner_y) {
       list(pos = I(numeric(0)), labels = I(character(0)))
     } else if (!is.null(yticks_raw)) {
-      list(pos = yticks_raw$pos, labels = yticks_raw$labels)
+      list(pos = yticks_raw$pos, labels = I(yticks_raw$full_labels))
     } else NULL
     panel_ylab <- if (hide_inner_y) "" else ylab
 
@@ -898,7 +900,7 @@
           raw_t <- as.character(ld$label[k])
           if (is.na(raw_t) || !nzchar(trimws(raw_t))) next
           if (!is.finite(pts$x[k]) || !is.finite(pts$y[k])) next
-          clean_t <- gsub("[\r\n]+", " \u00b7 ", trimws(raw_t))
+          clean_t <- gsub("[\r\n]+", "\n", trimws(raw_t))  # keep the author's line breaks
           hj <- if ("hjust" %in% colnames(ld) && is.numeric(ld$hjust[k]) && is.finite(ld$hjust[k])) ld$hjust[k] else 0.5
           vj <- if ("vjust" %in% colnames(ld) && is.numeric(ld$vjust[k]) && is.finite(ld$vjust[k])) ld$vjust[k] else 0.5
           ha <- if (hj <= 0.25) "left" else if (hj >= 0.75) "right" else "center"

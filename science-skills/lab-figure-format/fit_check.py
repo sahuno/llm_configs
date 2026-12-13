@@ -160,12 +160,20 @@ return JSON.stringify(rep);
 """
 
 _JS_EXPORT = """
-return document.getElementById('fig').contentWindow.__LAB_FIGURE__.exportPngDataUrl();
+const api = document.getElementById('fig').contentWindow.__LAB_FIGURE__;
+const url = api.exportPngDataUrl();
+return JSON.stringify({url: url, legend: api.lastExportLegend ? api.lastExportLegend() : []});
+"""
+
+_JS_HIDE = """
+const api = document.getElementById('fig').contentWindow.__LAB_FIGURE__;
+return api.setHiddenSeries ? api.setHiddenSeries(arguments[0]) : -1;
 """
 
 
 def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_THEMES,
-                  export_dir: str | os.PathLike | None = None, firefox: str | None = None) -> list[dict]:
+                  export_dir: str | os.PathLike | None = None, firefox: str | None = None,
+                  hide: list[str] | None = None) -> list[dict]:
     """Measure each figure at each frame size and theme in headless Firefox.
 
     Parameters:
@@ -175,6 +183,8 @@ def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_T
         export_dir: if given, the figure's own PNG export at the first size and
             theme is saved there as ``<name>_<width>x<height>_<theme>.png``.
         firefox: path to the browser; default is the one on ``PATH``.
+        hide: series names to switch off first, as a reader does by clicking
+            them in the legend (they must then be left out of the export).
     Returns: one dict per figure/size/theme with ``figure``, ``frame``, ``theme``,
         ``status`` (``"measured"`` or ``"not-measured"``), ``findings`` (list of
         dicts with ``kind``, ``panel``, ``px``, ``message``), ``counts``, ``notes``.
@@ -235,6 +245,8 @@ def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_T
                 out.append({"figure": name, "frame": list(sizes[0]), "theme": themes[0], "status": "not-measured",
                             "reason": why, "findings": [], "counts": {}, "notes": []})
                 continue
+            if hide:
+                m.js(_JS_HIDE, [list(hide)])
             first = True
             for (w, h) in sizes:
                 for theme in themes:
@@ -242,10 +254,11 @@ def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_T
                     rep.update({"figure": name, "status": "measured"})
                     if first and export_dir:
                         Path(export_dir).mkdir(parents=True, exist_ok=True)
-                        url = m.js(_JS_EXPORT)
+                        exported = json.loads(m.js(_JS_EXPORT))
                         png = Path(export_dir) / f"{name}_{w}x{h}_{theme}.png"
-                        png.write_bytes(base64.b64decode(url.split(",", 1)[1]))
+                        png.write_bytes(base64.b64decode(exported["url"].split(",", 1)[1]))
                         rep["export_png"] = str(png)
+                        rep["export_legend"] = exported["legend"]
                     first = False
                     out.append(rep)
         try:
@@ -283,6 +296,9 @@ def format_report(reports: list[dict]) -> str:
         for f in r["findings"]:
             at = f.get("where") or {}
             lines.append(f"   - [{f['kind']}] {f['message']}  at x={at.get('x')}, y={at.get('y')}")
+        for g in r.get("legend", []):
+            lines.append(f"   legend for {'panel' if len(g['panels']) == 1 else 'panels'} {g['panels']}: " + "; ".join(g["entries"])
+                         + (f"  (hidden by the reader: {', '.join(g['hidden'])})" if g.get("hidden") else ""))
         for note in r.get("notes", []):
             lines.append(f"   note: {note}")
         if r.get("export_png"):

@@ -23,6 +23,10 @@ _igvb = _load_sibling_module("igv_bridge.py", "_lab_figure_igv_bridge")
 attach_point_data = _ihtml.attach_point_data
 export_interactive_html = _ihtml.export_interactive_html
 verify_interactive_html = _ihtml.verify_interactive_html
+_fitc = _load_sibling_module("fit_check.py", "_lab_figure_fit_check")
+check_figure_fit = _fitc.check_figures      # measure label fit in a headless browser
+load_figures = _fitc.load_figures
+format_fit_report = _fitc.format_report
 build_figure_atlas = _atlas.build_figure_atlas
 build_igv_payload = _igvb.build_igv_payload
 load_igv_gallery_manifest = _igvb.load_igv_gallery_manifest
@@ -127,6 +131,8 @@ def save_figure(fig, stem, outdir="figures", formats=("png", "pdf", "svg", "html
     """
     import matplotlib as mpl
     written = []
+    # Every exported figure needs a legend when colour separates its series.
+    check_figure_legend(fig, verbose=verbose)
     for fmt in formats:
         sub = os.path.join(outdir, fmt)
         os.makedirs(sub, exist_ok=True)
@@ -175,6 +181,79 @@ def save_figure(fig, stem, outdir="figures", formats=("png", "pdf", "svg", "html
         if verbose:
             print(f"  wrote {path}  ({os.path.getsize(path)/1000:.0f} kB)")
     return written
+
+
+def check_figure_legend(fig, verbose=True):
+    """Flag axes that use several colours for their data and carry no legend.
+
+    A reader of the saved PNG/PDF/SVG has only the picture, so every colour
+    that separates series must be named in it. Counted as colours: lines,
+    categorical scatter colours and bar fills. Not counted: greys on unnamed
+    lines (error bars, guides), scatter coloured by a number (that needs a
+    colour bar, not a legend), and bars whose colour only repeats their own
+    axis position, because the axis already names them.
+
+    Parameters: ``fig`` -- a Matplotlib Figure; ``verbose`` -- print each issue.
+    Returns: a list of ``{"axes", "title", "colours", "message"}``; empty when
+        every multi-colour axes has a legend (its own or a figure legend).
+
+    Example::
+
+        for issue in check_figure_legend(fig):
+            print(issue["message"])     # "Axes 2 ('Dose'): 3 colours and no legend ..."
+    """
+    import numpy as np
+    from matplotlib.colors import to_hex, to_rgba
+
+    def neutral(rgba):
+        r, g, b = rgba[:3]
+        return max(r, g, b) - min(r, g, b) < 24 / 255
+
+    issues = []
+    has_fig_legend = bool(getattr(fig, "legends", []))
+    for n, ax in enumerate(fig.axes, 1):
+        if getattr(ax, "_colorbar", None) is not None or ax.get_label() == "<colorbar>":
+            continue
+        colours = set()
+        for line in ax.lines:
+            rgba = to_rgba(line.get_color())
+            named = bool(line.get_label()) and not str(line.get_label()).startswith("_")
+            if rgba[3] > 0 and (named or not neutral(rgba)):
+                colours.add(to_hex(rgba))
+        for coll in ax.collections:
+            if getattr(coll, "get_array", lambda: None)() is not None:
+                continue  # coloured by a number: a colour bar explains it
+            try:
+                face = np.atleast_2d(np.asarray(coll.get_facecolor(), dtype=float))
+            except Exception:
+                continue
+            uniq = {to_hex(row) for row in face if row[3] > 0}
+            if len(uniq) <= 32:
+                colours |= uniq
+        bar_pos, bar_col = {}, {}
+        for patch in ax.patches:
+            if not hasattr(patch, "get_x"):
+                continue
+            rgba = to_rgba(patch.get_facecolor())
+            if rgba[3] == 0:
+                continue
+            hexc = to_hex(rgba)
+            pos = (round(patch.get_x(), 6), round(patch.get_width(), 6))
+            bar_pos.setdefault(pos, set()).add(hexc)
+            bar_col.setdefault(hexc, set()).add(pos)
+        direct = (len(bar_pos) > 1 and all(len(v) == 1 for v in bar_pos.values())
+                  and all(len(v) == 1 for v in bar_col.values()))
+        if not direct:
+            colours |= set(bar_col)
+        if len(colours) < 2 or ax.get_legend() is not None or has_fig_legend:
+            continue
+        title = ax.get_title().strip()
+        msg = (f"Axes {n}{f' ({title!r})' if title else ''}: {len(colours)} colours and no legend. "
+               "Add ax.legend() or fig.legend() so the saved picture says what each colour means.")
+        issues.append({"axes": n, "title": title, "colours": len(colours), "message": msg})
+        if verbose:
+            print(f"  WARNING: {msg}")
+    return issues
 
 
 def rasterize_dense(ax, threshold=2000):

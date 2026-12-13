@@ -8,10 +8,9 @@ other, and a label that runs through a reference line.
 Run: pytest science-skills/lab-figure-format/test_fit_check.py
 """
 import importlib.util
+import json
 import os
 import shutil
-import struct
-import zlib
 
 import matplotlib
 matplotlib.use("Agg")
@@ -125,60 +124,18 @@ def demo_scene(fit=None, named_groups=True):
     return scene
 
 
-def _measure(scene, sizes=((860, 720),), themes=("light",), export_dir=None):
-    return FC.check_figures({"demo": IH.render_scene_html(scene)}, sizes=sizes, themes=themes, export_dir=export_dir)
+def _measure(scene, sizes=((860, 720),), themes=("light",), export_dir=None, **kw):
+    return FC.check_figures({"demo": IH.render_scene_html(scene)}, sizes=sizes, themes=themes,
+                            export_dir=export_dir, **kw)
 
 
 def _kinds(report):
     return {f["kind"] for f in report["findings"]}
 
 
-def _png_size(path):
-    with open(path, "rb") as fh:
-        head = fh.read(24)
-    assert head[:8] == b"\x89PNG\r\n\x1a\n"
-    return struct.unpack(">II", head[16:24])
-
-
-def _png_colours(path):
-    """Set of (r, g, b) colours present in an 8-bit RGBA PNG (standard library only)."""
-    data = open(path, "rb").read()
-    pos, chunks, width, height = 8, [], 0, 0
-    while pos < len(data):
-        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
-        body = data[pos + 8:pos + 8 + length]
-        if kind == b"IHDR":
-            width, height, depth, ctype = struct.unpack(">IIBB", body[:10])
-            assert depth == 8 and ctype == 6, "expected 8-bit RGBA"
-        elif kind == b"IDAT":
-            chunks.append(body)
-        pos += 12 + length
-    raw = np.frombuffer(zlib.decompress(b"".join(chunks)), dtype=np.uint8).reshape(height, width * 4 + 1)
-    filt, rows = raw[:, 0], raw[:, 1:].astype(np.int32)
-    out = np.zeros_like(rows)
-    for r in range(height):
-        line, prev = rows[r], (out[r - 1] if r else np.zeros(width * 4, dtype=np.int32))
-        f = filt[r]
-        if f == 0:
-            cur = line
-        elif f == 2:
-            cur = (line + prev) & 255
-        else:
-            cur = np.zeros(width * 4, dtype=np.int32)
-            for x in range(width * 4):
-                a = cur[x - 4] if x >= 4 else 0
-                b = prev[x]
-                c = prev[x - 4] if x >= 4 else 0
-                if f == 1:
-                    pred = a
-                elif f == 3:
-                    pred = (a + b) // 2
-                else:
-                    pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
-                    pred = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
-                cur[x] = (line[x] + pred) & 255
-        out[r] = cur
-    return out.reshape(height, width, 4)
+def _has_colour(img, hex_colour, tol=0.03):
+    rgb = np.array([int(hex_colour[i:i + 2], 16) for i in (1, 3, 5)]) / 255.0
+    return bool(np.any(np.all(np.abs(img[..., :3] - rgb) < tol, axis=-1)))
 
 
 # ---- the measuring step finds each defect (fixes switched off) ---------------
@@ -223,7 +180,6 @@ def test_load_figures_reads_a_figure_file_and_a_page_of_figures(tmp_path):
     one.write_text(fig_html, encoding="utf-8")
     assert list(FC.load_figures(one)) == ["made_up"]
     page = tmp_path / "page.html"
-    import json
     page.write_text("<html><script>window.INTERACTIVE_FIGS = "
                     + json.dumps({"fig_1": fig_html}).replace("</", "<\\/") + ";</script></html>", encoding="utf-8")
     got = FC.load_figures(page)
@@ -237,3 +193,145 @@ def test_remake_from_html_keeps_the_figure_data_unchanged(tmp_path):
     assert IH.render_scene_html(IH.scene_from_html(html_text)) == html_text
     with pytest.raises(ValueError):
         IH.scene_from_html("<html>not a figure</html>")
+
+
+# ---- the fixes: same figure, fixes on (the default) ---------------------------
+
+@needs_browser
+def test_default_layout_has_none_of_the_four_defects_and_draws_two_legends(tmp_path):
+    reps = _measure(demo_scene(), themes=("light", "dark"), export_dir=tmp_path)
+    for rep in reps:
+        assert rep["findings"] == [], "\n".join(f["message"] for f in rep["findings"])
+    rep = reps[0]
+    legends = rep["legend"]
+    assert not any("…" in e for g in legends for e in g["entries"])
+    # two colour systems, so two legends, each naming the panels it explains
+    assert [g["panels"] for g in legends] == ["A", "B–F"]
+    assert legends[0]["entries"] == GROUPS
+    assert legends[1]["entries"] == [name for name, _ in CELL_TYPES]
+    # each legend sits below its own panels and above whatever comes next
+    rect = {p["letter"]: p["rect"] for p in rep["panels"]}
+    assert rect["A"]["y"] + rect["A"]["h"] <= legends[0]["y"] < rect["B"]["y"]
+    assert legends[1]["y"] >= rect["B"]["y"] + rect["B"]["h"]
+    assert legends[1]["y"] + legends[1]["h"] <= rep["height"]
+    # the exported picture is the 2x drawing and carries both legends, in colour
+    img = plt.imread(rep["export_png"])
+    assert img.shape[1] == 2 * rep["width"] and img.shape[0] == 2 * rep["height"]
+    for g, colours in ((legends[0], GROUP_COLOURS), (legends[1], [c for _, c in CELL_TYPES])):
+        crop = img[int(2 * g["y"]):int(2 * (g["y"] + g["h"])) + 1, int(2 * g["x"]):int(2 * (g["x"] + g["w"])) + 1]
+        assert all(_has_colour(crop, c) for c in colours), g
+    assert rep["export_legend"] == legends
+
+
+@needs_browser
+def test_a_label_is_moved_off_the_reference_line_and_the_move_is_reported():
+    rep = _measure(demo_scene())[0]
+    assert not [f for f in rep["findings"] if f["kind"] == "label-over-mark"]
+    assert any("moved" in note and "Panel A" in note for note in rep["notes"]), rep["notes"]
+
+
+@needs_browser
+def test_no_legend_is_invented_when_the_groups_have_no_names():
+    rep = _measure(demo_scene(named_groups=False))[0]
+    assert [g["panels"] for g in rep["legend"]] == ["B–F"]
+    missing = [f for f in rep["findings"] if f["kind"] == "no-legend"]
+    assert [f["panel"] for f in missing] == ["Panel A"]
+    assert "figure script must name them" in missing[0]["message"]
+    assert not any("Points" in e for g in rep["legend"] for e in g["entries"])
+
+
+@needs_browser
+def test_a_series_hidden_by_the_reader_is_left_out_of_the_exported_legend_and_noted(tmp_path):
+    rep = _measure(demo_scene(), export_dir=tmp_path, hide=["Cell type beta"])[0]
+    bars = rep["export_legend"][1]
+    assert "Cell type beta" not in bars["entries"] and bars["hidden"] == ["Cell type beta"]
+    assert len(bars["entries"]) == len(CELL_TYPES) - 1
+    crop_all = plt.imread(rep["export_png"])
+    crop = crop_all[int(2 * bars["y"]):int(2 * (bars["y"] + bars["h"])) + 1]
+    assert not _has_colour(crop[:, int(2 * bars["x"]):int(2 * (bars["x"] + bars["w"])) + 1], "#e69f00")
+
+
+@needs_browser
+def test_a_title_that_cannot_fit_is_cut_last_and_reported():
+    scene = demo_scene()
+    scene["panels"][1]["title"] = "Averyveryverylongsinglewordthatcannotbewrappedanywhere " * 4
+    rep = _measure(scene)[0]
+    cut = [f for f in rep["findings"] if f["kind"] == "cut-short"]
+    assert [f["panel"] for f in cut] == ["Panel B"]
+
+
+@needs_browser
+def test_narrow_frame_is_measured_and_better_with_the_fixes():
+    # Five panels side by side cannot fit in a phone-width frame: the check must
+    # say so, not pass. The fixes still have to leave fewer problems than before.
+    before = _measure(demo_scene(fit="off"), sizes=((420, 720),))[0]
+    after = _measure(demo_scene(), sizes=((420, 720),))[0]
+    assert len(after["findings"]) < len(before["findings"])
+    assert after["findings"], "a five-panel row in 420 px cannot be clean"
+    assert "no-legend" not in after["counts"]
+
+
+@needs_browser
+def test_a_name_already_on_the_axis_gets_no_legend_entry():
+    scene = demo_scene()
+    panel = scene["panels"][1]
+    panel["xticks"]["labels"] = ["Cell type alpha", "Cell type beta"]
+    rep = _measure({**scene, "panels": [panel]})[0]
+    entries = [e for g in rep["legend"] for e in g["entries"]]
+    assert entries == ["Cell type gamma", "All other cells"]
+
+
+@needs_browser
+def test_tick_names_cut_when_the_figure_was_made_are_recovered_or_reported():
+    scene = demo_scene()
+    panel = scene["panels"][1]
+    panel["xticks"]["labels"] = ["GENEA m…", "Unknown na…"]      # stored cut; bars still carry "GENEA mRNA"
+    rep = _measure({**scene, "panels": [panel]})[0]
+    cut = [f for f in rep["findings"] if f["kind"] == "cut-short"]
+    assert len(cut) == 1 and "Unknown na…" in cut[0]["message"] and "re-run the figure script" in cut[0]["message"]
+
+
+# ---- static figures (matplotlib) ---------------------------------------------
+
+def test_static_figure_with_coloured_series_and_no_legend_is_flagged():
+    fig, ax = plt.subplots()
+    ax.plot([0, 1], [0, 1], color="#0072b2", label="treated")
+    ax.plot([0, 1], [1, 0], color="#d55e00", label="control")
+    issues = KERNEL.check_figure_legend(fig, verbose=False)
+    assert len(issues) == 1 and issues[0]["colours"] == 2 and "no legend" in issues[0]["message"]
+    ax.legend()
+    assert KERNEL.check_figure_legend(fig, verbose=False) == []
+    plt.close(fig)
+
+
+def test_static_bars_named_by_their_own_axis_need_no_legend():
+    fig, ax = plt.subplots()
+    ax.bar(["a", "b", "c"], [1, 2, 3], color=["#0072b2", "#d55e00", "#009e73"])
+    assert KERNEL.check_figure_legend(fig, verbose=False) == []
+    plt.close(fig)
+
+
+def test_matplotlib_legend_reaches_the_interactive_figure(tmp_path):
+    from matplotlib.patches import Patch
+    fig, ax = plt.subplots()
+    ax.bar([0, 1, 2, 3], [1, 2, 3, 4], color=["#0072b2", "#0072b2", "#d55e00", "#d55e00"])
+    ax.legend(handles=[Patch(color="#0072b2", label="before"), Patch(color="#d55e00", label="after")])
+    out = tmp_path / "bars.html"
+    IH.export_interactive_html(fig, str(out))
+    scene = IH.scene_from_html(out.read_text(encoding="utf-8"))
+    assert scene["panels"][0]["legend"] == [
+        {"label": "before", "color": "#0072b2", "kind": "box"},
+        {"label": "after", "color": "#d55e00", "kind": "box"},
+    ]
+    plt.close(fig)
+
+
+def test_static_scatter_coloured_by_group_without_legend_is_flagged():
+    fig, ax = plt.subplots()
+    ax.scatter([1, 2, 3, 4], [1, 2, 3, 4], c=["#0072b2", "#0072b2", "#d55e00", "#d55e00"])
+    assert len(KERNEL.check_figure_legend(fig, verbose=False)) == 1
+    fig2, ax2 = plt.subplots()
+    ax2.scatter([1, 2, 3, 4], [1, 2, 3, 4], c=[0.1, 0.2, 0.3, 0.4])   # a number: needs a colour bar, not a legend
+    assert KERNEL.check_figure_legend(fig2, verbose=False) == []
+    assert KERNEL.check_figure_fit is FC.check_figures or callable(KERNEL.check_figure_fit)
+    plt.close(fig); plt.close(fig2)
