@@ -395,3 +395,42 @@ save_figure_4fmt(p, "r_fit", outdir = "{tmp_path}", width = 5, height = 4, forma
     if shutil.which("firefox"):
         rep = FC.check_figures({"r": html}, sizes=((860, 720),), themes=("light",))[0]
         assert rep["status"] == "measured" and "cut-short" not in _kinds(rep), rep["findings"]
+
+
+@needs_browser
+def test_panels_with_unrelated_colour_systems_get_separate_legends():
+    scene = demo_scene()
+    other = _bar_panel(1)
+    names = ["Kind one", "Kind two", "Kind three", "Kind four"]
+    colours = ["#56b4e9", "#cc79a7", "#f0e442", "#000080"]
+    for layer, name, colour in zip(other["layers"], names, colours):
+        layer["label"] = name
+        layer["color"] = colour
+        for bar in layer["bars"]:
+            bar["fill"] = colour
+            bar["meta"]["series"] = name
+    scene["panels"] = [_bar_panel(0), other]
+    scene["panels"][0]["letter"], scene["panels"][1]["letter"] = "A", "B"
+    rep = _measure(scene)[0]
+    assert [g["panels"] for g in rep["legend"]] == ["A", "B"], rep["legend"]
+    assert rep["legend"][1]["entries"] == names
+
+
+@needs_browser
+def test_a_value_label_centred_on_its_bar_does_not_slide_to_the_next_bar():
+    scene = demo_scene()
+    panel = _bar_panel(0)
+    panel.update({"letter": "A", "id": "panel_0", "bbox": [0.1, 0.12, 0.8, 0.76], "ylim": [0, 106]})
+    # no room above (panel top) and bars below: the only free spot is beside, over the gap or the next bar
+    label = {"coord": "data", "size": 6.5, "color": "#111111", "alpha": 1, "italic": False, "bold": True,
+             "ha": "center", "va": "bottom"}
+    panel["texts"] = [{**label, "text": "100.1 made-up", "x": 1.0, "y": 101.3},
+                      {**label, "text": "100.0 made-up", "x": 1.0, "y": 101.0}]
+    scene["panels"] = [panel]
+    html = IH.render_scene_html(scene)
+    rep = FC.check_figures({"demo": html}, sizes=((860, 720),), themes=("light",))[0]
+    boxes = rep["label_boxes"]
+    plot = rep["panels"][0]["rect"]
+    bar_centre = plot["x"] + plot["w"] * (1.0 - 0.4) / (2.6 - 0.4)
+    for b in boxes:
+        assert abs((b["x0"] + b["x1"]) / 2 - bar_centre) <= (b["x1"] - b["x0"]) / 2 + 1, b

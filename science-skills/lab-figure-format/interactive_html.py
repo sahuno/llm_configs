@@ -2979,9 +2979,12 @@ __IGV_HTML__
       const hidden = all.filter(e => e.toggle && state.hiddenSeries.has(e.label)).map(e => e.label);
       const ents = state.exporting ? all.filter(e => !hidden.includes(e.label)) : all;
       if (!all.length) continue;
+      // Panels share one legend only when they share at least one name-and-colour
+      // pair and disagree on none; two unrelated colour systems get two legends.
       const fits = (g) => all.every(e =>
         (!g.byLabel.has(e.label) || g.byLabel.get(e.label) === e.color)
-        && (!g.byColour.has(e.color) || g.byColour.get(e.color) === e.label));
+        && (!g.byColour.has(e.color) || g.byColour.get(e.color) === e.label))
+        && all.some(e => g.byLabel.get(e.label) === e.color);
       let g = groups.find(fits);
       if (!g) { g = { panels: [], entries: [], hidden: [], byLabel: new Map(), byColour: new Map() }; groups.push(g); }
       g.panels.push(i);
@@ -3222,10 +3225,15 @@ __IGV_HTML__
         cands.push([0, -bh], [0, bh], [0, -2 * bh], [0, 2 * bh]);
         // ...unless it would otherwise be cut off at the panel edge: cut text is worse.
         const bar0 = (ex || ey) ? Infinity : onBars(b0) + 4;
+        // a label centred on a reference line names that line and may step beside it
+        const onRefline = marks.some(mk => mk.kind === "refline" && markDepth(mk, b0) > TOL);
         let best = null;
         for (const strict of [true, false]) {
           for (const [dx, dy] of cands) {
             const cb = annBox(a, dx, dy);
+            // a label centred on its mark (a value over a bar) may not slide sideways
+            // by more than half its width: it would read as the next bar's value
+            if (a.align === "center" && Math.abs(dx) > a.w / 2 && !(ex || ey) && !onRefline) continue;
             if (clashes(a, cb, strict).length || onBars(cb) > bar0) continue;
             const d = Math.abs(dx) + Math.abs(dy) * 1.5;
             if (!best || d < best.d) best = { dx, dy, d };
@@ -3591,6 +3599,8 @@ __IGV_HTML__
       panels: visiblePanels().map(([i, p]) => ({ letter: p.letter, rect: p.rect })),
       texts: texts.length, marks: fit.marks.length, legend: fit.legend ? fit.legend.summary : [],
       findings, counts: byKind, notes, labels_on_bars: labelsOnBars, fixes: FIX,
+      label_boxes: texts.filter(t => t.role === "annotation").slice(0, 500)
+        .map(t => ({ panel: letter(t.panel), text: t.text, x0: Math.round(t.x0), y0: Math.round(t.y0), x1: Math.round(t.x1), y1: Math.round(t.y1) })),
     };
   }
 
