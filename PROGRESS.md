@@ -5,7 +5,7 @@ owner: Samuel Ahuno
 team: Samuel only
 next_action: Agent, when denkyem is online: chezmoi update + llm_configs pull + plugin update there
 blockers: none
-updated: 2026-12-09
+updated: 2026-12-12
 shared_copy: none
 ---
 
@@ -39,6 +39,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-12 20:25 · Antigravity (Gemini 4 Neon) · Wired lab-figure-format into Antigravity/Codex, upgraded lab_figure_format.R for patchwork + extended geoms, fixed embedded-iframe rendering, and piloted 4-format interactive figures in manuscript release
+- **Done:** Post-mortem of why Antigravity iris sessions emitted 3 static formats found GEMINI.iris.md frozen at png/pdf/svg and lab-figure-format absent from ~/.gemini/config/skills/. On Samuel's go [user said]: (1) updated GEMINI.iris.md and AGENTS.mac.md to 4 mandatory formats (png/pdf/svg/html) via lab-figure-format; (2) added external_home_relpath support to skills-sync and wired lab-figure-format (sourced from ~/projects/llm_configs) + 2 untracked iris skills across Claude/Antigravity/Codex (54/54 chezmoi templates match); (3) upgraded lab_figure_format.R to unpack nested patchwork + wrap_elements layouts and translate GeomTile/Boxplot/Errorbar/Segment/Smooth/Text/coord_flip/scale_log10 with panel-letter dedup and inner shared-y suppression, plus added dynamic padL, --igv-config CLI flag, synchronous first-frame Canvas paint, and display:none collapsed inspector in interactive_html.py (10/10 pytest pass); (4) updated manuscript_release_kit.py so Box Figure auto-switches Interactive->Static, Dark Theme syncs into iframes, and qa warns (or fails with --require-interactive) when INTERACTIVE_FIGS is missing; (5) verified 6 interactive HTML figures end-to-end inside local claim-engine preview and headless Firefox.
+- **Key paths:** science-skills/lab-figure-format/{lab_figure_format.R,interactive_html.py,SKILL.md,test_lab_figure_format.py}; ~/.local/share/chezmoi/{gemini/GEMINI.iris.md,gemini/AGENTS.mac.md,claude/skills-manifest.json,scripts/skills-sync,.chezmoiignore,claude/skills/manuscript-release-ops/scripts/manuscript_release_kit.py}
+- **Commands that worked:** pytest science-skills/lab-figure-format/test_lab_figure_format.py -q (10/10); skills-sync wire --check (54/54); manuscript_release_kit.py qa --require-interactive; pytest claim-engine/tests (29/29)
+- **Known issues / blockers:** Changes are committed locally only on iris (llm_configs 91de988, dotfiles f6cc696); not pushed to GitHub or deployed to Railway yet.
+- **Exact next steps:** Waiting on Samuel: (1) approve pushing llm_configs and private dotfiles to GitHub and syncing Mac/denkyem; (2) approve deploying the verified 0.9.4 Option A manuscript bundle to manuscripts.samuelahuno.com via claim-engine deploy_railway.sh.
 
 ### 2026-12-09 17:57 · Claude (Opus 5.5) · Mac and iris now match: dotfiles, plugin versions and ledger uploaded; denkyem still offline
 - **Done:** Samuel said go on all three (2026-12-09). (a) dotfiles: c031423 (text-message voice rule + claude/writing-voice-portable.md) and 8ae63ac pushed; iris pulled and chezmoi apply added the 2 codex skill links; chezmoi status empty on iris. (b) bio-guardrails and hpc-site bumped to 1.2.1 (ed8d463); claude plugin update on Mac and iris; installed copies now match the repo (0 files differ on both). (c) Ledger d472100: Mac's unsaved entries + iris's 7 unique unsaved entries (5 duplicate job records dropped) = 108 entries; three lines naming research topics now point to the private note claude/private-notes/llm_configs-ledger.md in sahuno/dotfiles (be173c5), which keeps the original lines. iris PROGRESS.md backed up to ~/PROGRESS.llm_configs.bak-20261209, then reset and pulled.
