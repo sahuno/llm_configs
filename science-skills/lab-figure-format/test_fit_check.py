@@ -483,3 +483,21 @@ def test_a_name_that_is_only_in_the_chosen_panels_title_frames_that_panel():
     assert ans["inPanel"] == 0 and ans["panelMarked"] == "title"
     rep = FC.check_figures({"demo": html}, sizes=((860, 720),), themes=("light",), mark=(["SET102234"], "B"))[0]
     assert rep["marked"]["panelMarked"] == "none"
+
+
+@needs_browser
+def test_marks_stay_full_strength_when_the_name_is_nowhere_in_the_chosen_panel(tmp_path):
+    html = IH.render_scene_html(demo_scene())
+    # "GENEB" is on bars of panels B to F; panel A (chosen) does not hold it
+    rep = FC.check_figures({"demo": html}, sizes=((860, 720),), themes=("light",), export_dir=tmp_path,
+                           mark=(["GENEB"], "A"))[0]
+    ans = rep["marked"]
+    assert ans["panel"] == "A" and ans["inPanel"] == 0 and ans["panelMarked"] == "none" and ans["matches"] == 20
+    img = plt.imread(rep["export_png"])
+    rgb = np.array([int(ans["ring"][i:i + 2], 16) for i in (1, 3, 5)]) / 255.0
+    exact = np.all(np.abs(img[..., :3] - rgb) < 0.02, axis=-1)
+    xs = np.where(exact)[1] / 2.0
+    rect = {p["letter"]: p["rect"] for p in rep["panels"]}
+    for letter in "BCDEF":                              # full-strength mark in every panel that holds the name
+        r = rect[letter]
+        assert ((xs >= r["x"]) & (xs <= r["x"] + r["w"])).sum() > 50, letter

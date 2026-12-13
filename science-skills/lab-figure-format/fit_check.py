@@ -172,8 +172,12 @@ if (!window.__markListener) {
   window.__markListener = true;
   window.addEventListener('message', (ev) => { if (ev.data && ev.data.type === 'lab-figure-marked') window.__marked = ev.data; });
 }
-document.getElementById('fig').contentWindow.postMessage(
-  {type: 'lab-figure-mark', names: arguments[0], panel: arguments[1], source: 'fit check'}, '*');
+// a manuscript page sends the older linked-figure message first, then the mark request, and repeats both
+const frame = document.getElementById('fig').contentWindow;
+for (let i = 0; i < 2; i++) {
+  frame.postMessage({type: 'lab-figure-sync', sourceStem: 'fit check', tokens: arguments[0].map(v => String(v).toLowerCase())}, '*');
+  frame.postMessage({type: 'lab-figure-mark', names: arguments[0], panel: arguments[1], source: 'fit check'}, '*');
+}
 return true;
 """
 _JS_MARKED = "return JSON.stringify(window.__marked);"
@@ -274,6 +278,8 @@ def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_T
                 while time.time() < t_end and marked is None:
                     time.sleep(0.15)
                     marked = json.loads(m.js(_JS_MARKED))
+                time.sleep(0.3)                      # let the repeated messages arrive, keep the last answer
+                marked = json.loads(m.js(_JS_MARKED))
             first = True
             for (w, h) in sizes:
                 for theme in themes:

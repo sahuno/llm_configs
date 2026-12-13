@@ -2392,9 +2392,11 @@ __IGV_HTML__
     ringCache[theme] = { color: best.color, casing: theme === "dark" ? "#0b1220" : "#ffffff", distance: Math.round(best.d) };
     return ringCache[theme];
   }
-  function strokeMark(draw, strong, lw) {
+  function strokeMark(draw, strong, lw, dense = false) {
     const ring = ringStyle();
-    if (strong) {
+    if (strong && dense) {   // hundreds of rings in one panel: no casing, slightly see-through
+      ctx.globalAlpha = 0.55; ctx.strokeStyle = ring.color; ctx.lineWidth = lw; draw();
+    } else if (strong) {
       ctx.globalAlpha = 0.95; ctx.strokeStyle = ring.casing; ctx.lineWidth = lw + 2.4; draw();
       ctx.globalAlpha = 1.0; ctx.strokeStyle = ring.color; ctx.lineWidth = lw; draw();
     } else {
@@ -4101,7 +4103,8 @@ __IGV_HTML__
         }
         const denseLink = panelPts > 400;
         // strong marks in the chosen panel (or everywhere when none was chosen), fainter elsewhere
-        const strong = state.markPanel === null || state.markPanel === pIdx;
+        // (also everywhere when the name is nowhere in the chosen panel, so no mark is lost)
+        const strong = state.markPanel === null || state.markPanel === pIdx || chosenPanelMark() === "none";
         let drawnRings = 0, drawnAny = false;
         const maxRings = denseLink ? 1500 : 4000;
         const step = denseLink && panelPts > maxRings ? Math.max(1, Math.floor(panelPts / maxRings)) : 1;
@@ -4117,7 +4120,7 @@ __IGV_HTML__
             const py = r.y + r.h - (l.sy[m.idx] - sy0) * invDy;
             if (px < r.x - 10 || px > r.x + r.w + 10 || py < r.y - 10 || py > r.y + r.h + 10) continue;
             strokeMark(() => { ctx.beginPath(); ctx.arc(px, py, denseLink ? 3.5 : 5.5, 0, Math.PI * 2); ctx.stroke(); },
-              strong && !denseLink, denseLink ? 1.25 : 2.1);
+              strong, denseLink ? 1.25 : 2.1, denseLink);
             drawnRings++; drawnAny = true;
           } else if (m.kind === "bar") {
             const b = l.bars[m.idx];
