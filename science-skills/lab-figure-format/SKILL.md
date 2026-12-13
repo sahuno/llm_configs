@@ -276,6 +276,10 @@ Exit status: `0` no findings, `1` findings, `2` a figure could not be measured
 installed. Never read status 3 as a pass. `--export-png` also saves the figure's
 own PNG export, which is the picture to hand to layer B.
 
+Each report also carries notes that are not findings: which labels the viewer
+moved, which tick labels it thinned, and how many labels are printed on a bar
+or cell (a moved label is not put further onto a bar than it already was, unless it would otherwise be cut off at the panel edge).
+
 What it does not flag, by design: greys on unnamed layers (error bars, single
 data points over bars), bars whose colour only repeats their own axis position,
 and text over bars or heat-map cells (labels are often put there on purpose).

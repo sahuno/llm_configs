@@ -335,3 +335,63 @@ def test_static_scatter_coloured_by_group_without_legend_is_flagged():
     assert KERNEL.check_figure_legend(fig2, verbose=False) == []
     assert KERNEL.check_figure_fit is FC.check_figures or callable(KERNEL.check_figure_fit)
     plt.close(fig); plt.close(fig2)
+
+
+@needs_browser
+def test_a_moved_label_is_not_put_on_a_bar():
+    # Two value labels printed over each other just above two bars. The one that
+    # moves must go to free space: with fixes off the overlap is reported, with
+    # fixes on it is gone and no label has more of a bar under it than before.
+    def scene(fit):
+        base = demo_scene(fit=fit)
+        panel = _bar_panel(0)
+        panel.update({"letter": "A", "id": "panel_0", "bbox": [0.1, 0.12, 0.8, 0.76], "ylim": [0, 140]})
+        label = {"coord": "data", "size": 6.5, "color": "#111111", "alpha": 1, "italic": False, "bold": True,
+                 "ha": "center", "va": "bottom"}
+        # the second label is the lower one, so its shortest way out is down, onto the bars
+        panel["texts"] = [{**label, "text": "100.1 made-up", "x": 1.02, "y": 101.3},
+                          {**label, "text": "100.0 made-up", "x": 0.98, "y": 101.0}]
+        base["panels"] = [panel]
+        return base
+
+    def on_bars(rep_scene):
+        html = IH.render_scene_html(rep_scene)
+        rep = FC.check_figures({"demo": html}, sizes=((860, 720),), themes=("light",))[0]
+        return rep
+
+    before, after = on_bars(scene("off")), on_bars(scene(None))
+    assert "text-overlap" in _kinds(before)
+    assert "text-overlap" not in _kinds(after), after["findings"]
+    assert any("moved" in n for n in after["notes"]), after["notes"]
+    assert before["labels_on_bars"] == 0 and after["labels_on_bars"] == 0, after["notes"]
+
+
+def test_r_companion_passes_full_names_and_line_breaks(tmp_path):
+    """The R companion must not cut category names or flatten line breaks; the viewer makes them fit."""
+    import shutil
+    import subprocess
+    rscript = shutil.which("Rscript") or os.path.expanduser("~/miniforge3/envs/r-env/bin/Rscript")
+    if not os.path.exists(rscript):
+        pytest.skip("Rscript not available")
+    probe = subprocess.run([rscript, "-e", "stopifnot(requireNamespace('ggplot2', quietly=TRUE), requireNamespace('jsonlite', quietly=TRUE))"],
+                           capture_output=True, text=True)
+    if probe.returncode != 0:
+        pytest.skip("R ggplot2/jsonlite missing")
+    long_name = "A made-up sample group with a very long name (n = 12,345)"
+    r_code = f"""
+suppressPackageStartupMessages(library(ggplot2))
+source("{os.path.join(_HERE, 'lab_figure_format.R')}")
+df <- data.frame(arm = c("{long_name}", "Short"), val = c(1.5, 4.2))
+p <- ggplot(df, aes(arm, val)) + geom_col(fill = "#0072B2") +
+  annotate("text", x = 1.5, y = 3.5, label = "first made-up line\nsecond made-up line") + labs(title = "A. Made-up bars")
+save_figure_4fmt(p, "r_fit", outdir = "{tmp_path}", width = 5, height = 4, formats = c("html"), verbose = FALSE)
+"""
+    res = subprocess.run([rscript, "-e", r_code], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    html = (tmp_path / "html" / "r_fit.html").read_text(encoding="utf-8")
+    panel = IH.scene_from_html(html)["panels"][0]
+    assert long_name in panel["xticks"]["labels"]
+    assert any("\n" in t["text"] for t in panel["texts"]), panel["texts"]
+    if shutil.which("firefox"):
+        rep = FC.check_figures({"r": html}, sizes=((860, 720),), themes=("light",))[0]
+        assert rep["status"] == "measured" and "cut-short" not in _kinds(rep), rep["findings"]

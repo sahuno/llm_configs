@@ -2362,7 +2362,7 @@ __IGV_HTML__
   }
 
   // Mark every item whose label contains one of `names` as a whole word,
-  // ignoring case: "MDA5" marks "GSE145639 5-AZA MDA5" but "IFNG" does not
+  // ignoring case: "GENEA" marks "Cohort1 treated GENEA" but "IFNG" does not
   // mark "IFNGR1", and "B2" does not mark "B2_Mm1a". Unlike
   // applyLinkedTokens, a name does not also select by a label's first word.
   // An empty list clears the marks. Returns the number of items marked.
@@ -3173,6 +3173,17 @@ __IGV_HTML__
     const marks = fit.marks.filter(mk => mk.panel === pIdx);
     if (!ann.length || ann.length > 300 || ann.length * (marks.length + ann.length) > 250000) return 0;
     const TOL = 1.5, placed = [];
+    // A label is not moved further onto a bar than it already was: dark text
+    // on a filled bar is harder to read than the overlap it was moved to avoid.
+    const bars = fit.bars[pIdx] || [];
+    const onBars = (bx) => {
+      let area = 0;
+      for (const b of bars) {
+        const w = Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0), h = Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0);
+        if (w > 0 && h > 0) area += w * h;
+      }
+      return area;
+    };
     let moved = 0;
     const clashes = (a, bx, strict) => {
       const obs = [];
@@ -3207,11 +3218,15 @@ __IGV_HTML__
           cands.push([Math.min(...rowMarks.map(m => m.x0)) - 6 - b0.x1, 0], [Math.max(...rowMarks.map(m => m.x1)) + 6 - b0.x0, 0]);
         }
         const bh = b0.y1 - b0.y0 + 3;
-        for (const [dx, dy] of cands.slice()) cands.push([dx, dy - bh], [dx, dy + bh]);
+        for (const [dx, dy] of cands.slice()) cands.push([dx, dy - bh], [dx, dy + bh], [dx, dy - 2 * bh], [dx, dy + 2 * bh]);
+        cands.push([0, -bh], [0, bh], [0, -2 * bh], [0, 2 * bh]);
+        // ...unless it would otherwise be cut off at the panel edge: cut text is worse.
+        const bar0 = (ex || ey) ? Infinity : onBars(b0) + 4;
         let best = null;
         for (const strict of [true, false]) {
           for (const [dx, dy] of cands) {
-            if (clashes(a, annBox(a, dx, dy), strict).length) continue;
+            const cb = annBox(a, dx, dy);
+            if (clashes(a, cb, strict).length || onBars(cb) > bar0) continue;
             const d = Math.abs(dx) + Math.abs(dy) * 1.5;
             if (!best || d < best.d) best = { dx, dy, d };
           }
@@ -3228,9 +3243,9 @@ __IGV_HTML__
   // Every piece of text and every small mark is recorded while it is drawn, so
   // fitReport() can say which labels overlap, leave the figure, were cut short
   // or sit on a mark they do not belong to. Nothing here changes the drawing.
-  const fit = { texts: [], marks: [], notes: [], legend: null, markCount: {} };
+  const fit = { texts: [], marks: [], notes: [], legend: null, markCount: {}, bars: {} };
   const FIT_MAX_MARKS_PER_PANEL = 3000;
-  function fitReset() { fit.texts = []; fit.marks = []; fit.notes = []; fit.legend = null; fit.markCount = {}; }
+  function fitReset() { fit.texts = []; fit.marks = []; fit.notes = []; fit.legend = null; fit.markCount = {}; fit.bars = {}; }
 
   // Record text exactly as fillText draws it with the current font, alignment and baseline.
   function recText(role, pIdx, text, x, y, extra) {
@@ -3551,13 +3566,31 @@ __IGV_HTML__
     for (const [pi, n] of Object.entries(fit.markCount)) {
       if (n > FIT_MAX_MARKS_PER_PANEL) fit.notes.push(`${letter(Number(pi))}: ${n} marks; only the first ${FIT_MAX_MARKS_PER_PANEL} were compared with labels.`);
     }
+    // Labels printed on bars are counted, not judged: authors often put them
+    // there on purpose. The count tells a reviewer where to look.
+    const onBarsByPanel = {};
+    let labelsOnBars = 0;
+    for (const t of texts) {
+      if (t.role !== "annotation") continue;
+      const area = Math.max(1, (t.x1 - t.x0) * (t.y1 - t.y0));
+      let cov = 0;
+      for (const b of (fit.bars[t.panel] || [])) {
+        const w = Math.min(t.x1, b.x1) - Math.max(t.x0, b.x0), h = Math.min(t.y1, b.y1) - Math.max(t.y0, b.y0);
+        if (w > 0 && h > 0) cov += w * h;
+      }
+      if (cov > 0.25 * area) { onBarsByPanel[t.panel] = (onBarsByPanel[t.panel] || 0) + 1; labelsOnBars++; }
+    }
+    const notes = fit.notes.slice();
+    for (const [pi, n] of Object.entries(onBarsByPanel)) {
+      notes.push(`${letter(Number(pi))}: ${n} label${n > 1 ? "s are" : " is"} printed on a bar or cell (not judged here; check by eye that ${n > 1 ? "they" : "it"} can be read).`);
+    }
     const byKind = {};
     for (const f of findings) byKind[f.kind] = (byKind[f.kind] || 0) + 1;
     return {
       schema: "lab-figure-fit/v1", stem: SCENE.stem, width: W, height: H, theme: state.theme, embedded: isEmbedded,
       panels: visiblePanels().map(([i, p]) => ({ letter: p.letter, rect: p.rect })),
       texts: texts.length, marks: fit.marks.length, legend: fit.legend ? fit.legend.summary : [],
-      findings, counts: byKind, notes: fit.notes.slice(), fixes: FIX,
+      findings, counts: byKind, notes, labels_on_bars: labelsOnBars, fixes: FIX,
     };
   }
 
@@ -3712,6 +3745,8 @@ __IGV_HTML__
             const py1 = r.y + r.h - (toScale(b.y + b.h, p.yscale) - sy0) * invDy;
             const rx = Math.min(px0, px1), ry = Math.min(py0, py1);
             const rw = Math.max(1, Math.abs(px1 - px0)), rh = Math.max(1, Math.abs(py1 - py0));
+            const pb = fit.bars[pIdx] || (fit.bars[pIdx] = []);
+            if (pb.length < FIT_MAX_MARKS_PER_PANEL) pb.push({ x0: rx, x1: rx + rw, y0: ry, y1: ry + rh });
             ctx.save();
             ctx.fillStyle = b.fill;
             ctx.globalAlpha = b.alpha;
