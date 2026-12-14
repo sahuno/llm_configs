@@ -3967,7 +3967,7 @@ __IGV_HTML__
             const rx = Math.min(px0, px1), ry = Math.min(py0, py1);
             const rw = Math.max(1, Math.abs(px1 - px0)), rh = Math.max(1, Math.abs(py1 - py0));
             const pb = fit.bars[pIdx] || (fit.bars[pIdx] = []);
-            if (pb.length < FIT_MAX_MARKS_PER_PANEL) pb.push({ x0: rx, x1: rx + rw, y0: ry, y1: ry + rh });
+            if (pb.length < FIT_MAX_MARKS_PER_PANEL) pb.push({ x0: rx, x1: rx + rw, y0: ry, y1: ry + rh, fill: b.fill, alpha: b.alpha });
             ctx.save();
             ctx.fillStyle = b.fill;
             ctx.globalAlpha = b.alpha;
@@ -4185,12 +4185,29 @@ __IGV_HTML__
         let ink = a.t.color;
         if (state.theme === "dark") {
           const bx = annBox(a, a.dx, a.dy);
-          let cov = 0;
+          let cov = 0, under = null, most = 0;
           for (const b of (fit.bars[pIdx] || [])) {
             const w = Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0), h = Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0);
-            if (w > 0 && h > 0) cov += w * h;
+            if (w > 0 && h > 0) { cov += w * h; if (w * h > most) { most = w * h; under = b; } }
           }
           if (cov < 0.35 * (bx.x1 - bx.x0) * (bx.y1 - bx.y0)) ink = textColor;   // a label taller than its thin bar is still on it
+          else if (under && under.fill) {
+            // The bar is see-through over the dark background, so it is darker than in
+            // the light theme: when the label's own colour no longer stands out from
+            // it (contrast under 3), white or near-black is used, whichever reads better.
+            const rgb = (c) => { const h = hexNorm(c); return /^#[0-9a-f]{6}$/.test(h) ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255) : null; };
+            const lum = (v) => { const q = v.map(u => (u <= 0.03928 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4))); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; };
+            const con = (a2, b2) => { const la = lum(a2), lb = lum(b2); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
+            const bg = rgb(themeColor("--canvas-bg")), bar = rgb(under.fill), own = rgb(ink);
+            if (bg && bar && own) {
+              const al = Number.isFinite(under.alpha) ? under.alpha : 1;
+              const seen = bar.map((u, i) => u * al + bg[i] * (1 - al));
+              if (con(own, seen) < 3) {
+                const white = [1, 1, 1], dark = rgb("#0f172a");
+                ink = con(white, seen) >= con(dark, seen) ? "#ffffff" : "#0f172a";
+              }
+            }
+          }
         }
         ctx.fillStyle = ink;
         ctx.globalAlpha = a.t.alpha;
