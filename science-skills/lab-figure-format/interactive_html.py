@@ -3490,9 +3490,9 @@ __IGV_HTML__
   // Every piece of text and every small mark is recorded while it is drawn, so
   // fitReport() can say which labels overlap, leave the figure, were cut short
   // or sit on a mark they do not belong to. Nothing here changes the drawing.
-  const fit = { texts: [], marks: [], notes: [], legend: null, markCount: {}, bars: {}, lowContrast: [], smallInBar: [] };
+  const fit = { texts: [], marks: [], notes: [], legend: null, markCount: {}, bars: {}, lowContrast: [], smallInBar: [], smallInCell: [] };
   const FIT_MAX_MARKS_PER_PANEL = 3000;
-  function fitReset() { fit.texts = []; fit.marks = []; fit.notes = []; fit.legend = null; fit.markCount = {}; fit.bars = {}; fit.lowContrast = []; fit.smallInBar = []; }
+  function fitReset() { fit.texts = []; fit.marks = []; fit.notes = []; fit.legend = null; fit.markCount = {}; fit.bars = {}; fit.lowContrast = []; fit.smallInBar = []; fit.smallInCell = []; }
 
   // Record text exactly as fillText draws it with the current font, alignment and baseline.
   function recText(role, pIdx, text, x, y, extra) {
@@ -3902,6 +3902,21 @@ __IGV_HTML__
       findings.push({
         kind: "small-in-bar", panel: letter(pi), px: Math.round(w.px * 10) / 10, pairs: g.n, where: { x: w.x, y: w.y },
         message: `${letter(pi)}: value printed inside a bar is too small to read at this size: its digits are ${w.px.toFixed(1)} px tall on screen (under ${MIN_BAR_DIGIT_PX}) and there was no clear spot beyond the bar end ("${w.text}"${g.n > 1 ? `; ${g.n} values` : ""}).`,
+      });
+    }
+    // 8. a value printed in a heat-map cell whose digits are too small to read at this size
+    //    (reported only: a value in a cell is never moved out of it)
+    const cellBy = new Map();
+    for (const c of fit.smallInCell) {
+      const g = cellBy.get(c.panel) || { n: 0, worst: null };
+      g.n++; if (!g.worst || c.px < g.worst.px) g.worst = c;
+      cellBy.set(c.panel, g);
+    }
+    for (const [pi, g] of cellBy) {
+      const w = g.worst;
+      findings.push({
+        kind: "small-in-cell", panel: letter(pi), px: Math.round(w.px * 10) / 10, pairs: g.n, where: { x: w.x, y: w.y },
+        message: `${letter(pi)}: value printed in a heat-map cell is too small to read at this size: its digits are ${w.px.toFixed(1)} px tall on screen (under ${MIN_BAR_DIGIT_PX}); it stays in its cell ("${w.text}"${g.n > 1 ? `; ${g.n} values` : ""}).`,
       });
     }
     for (const [pi, n] of Object.entries(fit.markCount)) {
@@ -4344,6 +4359,12 @@ __IGV_HTML__
         if (onBar && under && !under.cell && a.digit * state.scale < MIN_BAR_DIGIT_PX) {
           fit.smallInBar.push({ panel: pIdx, text: a.lines.join(" "), px: a.digit * state.scale,
                                 x: Math.round((bx.x0 + bx.x1) / 2), y: Math.round((bx.y0 + bx.y1) / 2) });
+        }
+        // a value printed in a heat-map cell stays in its cell at every size; one whose digits
+        // are too small to read at this size is reported, never moved (text without digits is not a value)
+        if (onBar && under && under.cell && a.digit * state.scale < MIN_BAR_DIGIT_PX && /\d/.test(a.lines.join(" "))) {
+          fit.smallInCell.push({ panel: pIdx, text: a.lines.join(" "), px: a.digit * state.scale,
+                                 x: Math.round((bx.x0 + bx.x1) / 2), y: Math.round((bx.y0 + bx.y1) / 2) });
         }
         // In either theme, a label on a bar whose colour, as drawn, hardly stands out
         // from that bar is reported (the light theme keeps the colour the script chose).
@@ -5656,6 +5677,7 @@ __IGV_HTML__
         // labels stand closer than 3 px side by side than at the widest drawing.
         // A value left too small inside its bar (small-in-bar) only breaks a tie: a width
         // where labels are crowded onto bars or each other is worse than one small value.
+        // A value too small in a heat-map cell (small-in-cell) breaks a tie after that.
         const trial = (d) => {
           setDrawingWidth(d);
           computePanelRects();
@@ -5663,16 +5685,20 @@ __IGV_HTML__
           // colour findings do not depend on the drawing width, so they do not steer it
           const f = rep.findings.filter(f => f.kind !== "no-legend" && f.kind !== "low-contrast");
           const small = f.filter(f => f.kind === "small-in-bar").length;
-          return { n: f.length - small, small, onBars: rep.label_bar_cover, tight: rep.tight_labels };
+          const cell = f.filter(f => f.kind === "small-in-cell").length;
+          return { n: f.length - small - cell, small, cell, onBars: rep.label_bar_cover, tight: rep.tight_labels };
         };
         const ref = trial(maxD);
-        let best = { d: maxD, score: ref.n, small: ref.small };
+        let best = { d: maxD, score: ref.n, small: ref.small, cell: ref.cell };
         for (const d of cands) {
           if (d === maxD) continue;
           const t = trial(d);
           const score = t.n + (t.onBars > ref.onBars + 0.15 ? 1 : 0) + (t.tight > ref.tight ? 1 : 0);
-          if (score < best.score || (score === best.score && (t.small < best.small || (t.small === best.small && d < best.d)))) best = { d, score, small: t.small };
-          if (!score && !t.small) break;
+          const better = score !== best.score ? score < best.score
+            : t.small !== best.small ? t.small < best.small
+            : t.cell !== best.cell ? t.cell < best.cell : d < best.d;
+          if (better) best = { d, score, small: t.small, cell: t.cell };
+          if (!score && !t.small && !t.cell) break;
         }
         D = best.d;
         state.drawingMemo = { key, D };

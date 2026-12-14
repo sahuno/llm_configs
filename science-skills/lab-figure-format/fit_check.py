@@ -49,7 +49,7 @@ LOG = logging.getLogger("fit_check")
 DEFAULT_SIZES = ((860, 720), (420, 720))
 DEFAULT_THEMES = ("light", "dark")
 FINDING_KINDS = ("text-overlap", "figure-edge", "panel-edge", "cut-short", "label-over-mark", "no-legend", "low-contrast", "label-far",
-                 "small-in-bar")
+                 "small-in-bar", "small-in-cell")
 
 
 class BrowserUnavailable(RuntimeError):

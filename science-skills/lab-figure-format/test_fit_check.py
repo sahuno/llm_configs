@@ -798,3 +798,117 @@ def test_a_value_too_small_to_read_inside_its_bar_goes_just_beyond_the_bar_end(t
     off = FC.check_figures({"off": html}, sizes=((600, 720),), themes=("light",))[0]
     found = [f for f in off["findings"] if f["kind"] == "small-in-bar"]
     assert found and found[0]["pairs"] == 2 and found[0]["px"] < 6.5 and found[0]["panel"] == "Panel B", off["findings"]
+
+
+# ---- a value too small to read in a heat-map cell is reported, never moved ----
+
+HEAT_RAMP = ["#f1f5f9", "#bfdbfe", "#93c5fd"]
+
+
+def _heat_map_panel(panel, values):
+    """Turn a made-up bar panel into a 2 x 2 heat map whose cells carry their values in dark text."""
+    bars, texts = [], []
+    label = {"coord": "data", "size": 6.5, "color": "#111111", "alpha": 1, "italic": False, "bold": False,
+             "ha": "center", "va": "middle"}
+    k = 0
+    for i, col in enumerate(["col 1", "col 2"]):
+        for j, row in enumerate(["row 1", "row 2"]):
+            v = values[k]
+            k += 1
+            bars.append({"x": i + 0.5, "y": j + 0.5, "w": 1.0, "h": 1.0, "fill": HEAT_RAMP[min(2, int(v * 3))], "alpha": 1,
+                         "stroke": "#ffffff", "stroke_alpha": 0.6, "meta": {"x_category": col, "y_category": row, "value": v}})
+            texts.append({**label, "text": f"{v:.2f}", "x": i + 1.0, "y": j + 1.0})
+    panel.update({
+        "layers": [{"type": "bar", "id": panel["id"] + "_heat", "label": "", "has_label": False, "color": HEAT_RAMP[-1],
+                    "color_scale": "continuous", "label_col": "x_category", "link_keys": [], "bars": bars}],
+        "xlim": [0.5, 2.5], "ylim": [0.5, 2.5], "xgrid": False, "ygrid": False, "texts": texts,
+        "xticks": {"pos": [1, 2], "labels": ["col 1", "col 2"]}, "yticks": {"pos": [1, 2], "labels": ["row 1", "row 2"]},
+        "legend": [{"label": "Made-up score", "kind": "ramp", "ramp": HEAT_RAMP, "vmin": "0.0", "vmax": "1.0", "key": True}],
+    })
+    return panel
+
+
+def _heat_maps(n_panels=1):
+    """The made-up six-panel figure with its first ``n_panels`` bar panels turned into heat maps."""
+    scene = demo_scene()
+    values = [[0.12, 0.47, 0.63, 0.88], [0.21, 0.35, 0.74, 0.96], [0.05, 0.52, 0.69, 0.81],
+              [0.18, 0.44, 0.57, 0.92], [0.27, 0.39, 0.66, 0.85]]
+    for i in range(1, 1 + n_panels):
+        _heat_map_panel(scene["panels"][i], values[i - 1])
+    return scene
+
+
+_CELL_FINDING = "if (onBar && under && under.cell && a.digit * state.scale < MIN_BAR_DIGIT_PX"
+
+
+@needs_browser
+def test_a_value_too_small_to_read_in_a_heat_map_cell_is_reported_and_stays_in_its_cell():
+    scene = _heat_maps(1)
+    html = IH.render_scene_html(scene)
+    reps = FC.check_figures({"heat": html}, sizes=((860, 720), (600, 720)), themes=("light", "dark"))
+    for rep in reps:
+        cells = sorted((b for b in rep["label_boxes"] if b["panel"] == "Panel B"), key=lambda b: (b["x0"], -b["y0"]))
+        assert len(cells) == 4, rep["label_boxes"]
+        r = rep["panels"][1]["rect"]
+        for b, (i, j) in zip(cells, [(0, 0), (0, 1), (1, 0), (1, 1)]):
+            cx, cy = r["x"] + r["w"] * (i + 0.5) / 2, r["y"] + r["h"] * (1 - (j + 0.5) / 2)
+            # each value stays centred in its own cell, at every size and in either theme
+            assert abs((b["x0"] + b["x1"]) / 2 - cx) <= 2 and abs((b["y0"] + b["y1"]) / 2 - cy) <= 2, (rep["frame"], b, cx, cy)
+        assert not any("beyond the bar end" in n for n in rep["notes"]), rep["notes"]
+        if rep["frame"][0] == 860:
+            # shown at full size the digits are big enough: nothing to report
+            assert rep["scale"] == 1 and rep["findings"] == [], rep["findings"]
+        else:
+            # shown smaller, their digits are under 6.5 px: reported, panel by panel, and nothing else
+            assert rep["scale"] < 0.9, rep["scale"]
+            assert [f["kind"] for f in rep["findings"]] == ["small-in-cell"], rep["findings"]
+            f = rep["findings"][0]
+            assert f["panel"] == "Panel B" and f["pairs"] == 4 and f["px"] < 6.5, f
+            assert "stays in its cell" in f["message"], f
+    # the report steers nothing: with the finding switched off the same width is chosen
+    assert html.count(_CELL_FINDING) == 1
+    off = FC.check_figures({"off": html.replace(_CELL_FINDING, "if (false && onBar && under && under.cell && a.digit * state.scale < MIN_BAR_DIGIT_PX")},
+                           sizes=((600, 720),), themes=("light",))[0]
+    small = [r for r in reps if r["frame"][0] == 600 and r["theme"] == "light"][0]
+    assert off["findings"] == [] and off["scale"] == small["scale"] and off["width"] == small["width"], (off, small["scale"])
+
+
+# ---- a value left too small only breaks a tie in the drawing-width choice ----
+
+def _full_height_bars():
+    """The made-up six-panel figure; panels B to F each hold two bars that fill the panel's height,
+    each with its value printed inside in white. Above and below the bars is outside the panel,
+    so a value shown too small has no clear spot beyond its bar end."""
+    scene = demo_scene()
+    label = {"coord": "data", "size": 6.5, "color": "#ffffff", "alpha": 1, "italic": False, "bold": True,
+             "ha": "right", "va": "middle", "angle": 90}
+    for panel in scene["panels"][1:]:
+        layer = panel["layers"][0]
+        layer["bars"] = [dict(layer["bars"][0], y=0.0, h=103.0), dict(layer["bars"][1], y=0.0, h=103.0)]
+        panel["layers"] = [layer]
+        panel["texts"] = [{**label, "text": "50.0", "x": 1.0, "y": 100.0}, {**label, "text": "50.0", "x": 2.0, "y": 100.0}]
+    return scene
+
+
+@needs_browser
+@pytest.mark.parametrize("where", ["bar", "cell"])
+def test_a_value_left_too_small_only_breaks_a_tie_in_the_drawing_width_choice(where):
+    # At 600 px the five small panels have their titles cut short when the figure is laid out
+    # at the frame's own width; laid out wider and shown smaller, nothing is cut, but the
+    # values in panels B to F are then too small to read and cannot move.
+    scene, kind = (_full_height_bars(), "small-in-bar") if where == "bar" else (_heat_maps(5), "small-in-cell")
+    html = IH.render_scene_html(scene)
+    rule = "n: f.length - small - cell, small, cell,"
+    old_rule = "n: f.length - cell, small: 0, cell," if where == "bar" else "n: f.length - small, small, cell: 0,"
+    assert html.count(rule) == 1
+    new = FC.check_figures({"new": html}, sizes=((600, 720),), themes=("light",))[0]
+    old = FC.check_figures({"old": html.replace(rule, old_rule)}, sizes=((600, 720),), themes=("light",))[0]
+    # the viewer chooses the wider drawing: nothing is cut, and the small values are reported
+    assert new["scale"] < 0.9, new["scale"]
+    assert {f["kind"] for f in new["findings"]} == {kind}, new["findings"]
+    assert sorted(f["panel"] for f in new["findings"]) == [f"Panel {c}" for c in "BCDEF"], new["findings"]
+    assert not any("beyond the bar end" in n for n in new["notes"]), new["notes"]
+    # counted as a full finding, the small values tie with the cut titles and the narrower
+    # drawing wins: the titles are cut short. That is what the tie-break prevents.
+    assert old["scale"] == 1, old["scale"]
+    assert "cut-short" in _kinds(old) and kind not in _kinds(old), old["findings"]
