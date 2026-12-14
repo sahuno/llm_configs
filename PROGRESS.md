@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Samuel: go/no on merging side branch figure-fit into main (in-bar value rule and small-in-bar finding added 2026-12-14; 45 tests pass; 0 fit findings at 860 px on 11 figures). Agent, when denkyem is online: chezmoi update + llm_configs pull + plugin update there; on the Mac: pull both repos and update bio-skills to 1.7.1
+next_action: Samuel: go/no on merging side branch figure-fit-2 into main (small-in-cell finding, report only; 48 tests pass; no layout change on 11 figures). Agent, when denkyem is online: chezmoi update + llm_configs pull + plugin update there; on the Mac: pull both repos and update bio-skills to 1.7.1
 blockers: none
 updated: 2026-12-14
 shared_copy: none
@@ -40,6 +40,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-14 16:45 · Claude (Opus 5.5) · lab-figure-format: new finding small-in-cell (value too small to read in a heat-map cell, report only); tests for the small-value tie-break (side branch figure-fit-2)
+- **Done:** 5f084ed on figure-fit-2 (new worktree from main 4c1f566). (1) Fit check reports small-in-cell: a value (text with a digit) in a heat-map cell whose digits would be under 6.5 px on screen. Never moved; in the drawing-width choice it breaks a tie only, after small-in-bar. (2) Made-up-data tests: the cell finding (600 px yes, 860 px no, values stay centred in their cells, light and dark, same width with the finding switched off) and the tie-break for small-in-bar and small-in-cell (counted as a full finding, the narrower drawing with cut titles would win). On 11 re-made figures in 66 views (860x720, 600x720, 617x560, light and dark): scale, other findings, notes, label positions and exported PNGs identical to the merged viewer; the new finding appears in one panel at 600 and 617 px only.
+- **Key paths:** science-skills/lab-figure-format/interactive_html.py; fit_check.py; test_fit_check.py; SKILL.md. Figure results: private claim-engine fixtures (figure_fit/after_round4, round4_report.md)
+- **Commands that worked:** cd science-skills/lab-figure-format && PATH=~/miniforge3/envs/snakemake/bin:$PATH python -m pytest -q -rs (48 passed, 0 skipped); git push git@github.com:sahuno/llm_configs.git figure-fit-2 (origin is https and has no login on this host)
+- **Known issues / blockers:** None blocking. The tie-break among cell values almost never changes a layout: a narrower drawing shows cells larger, so among equal widths the narrower one already wins.
+- **Exact next steps:** 1. Samuel: go or no on merging figure-fit-2 into main. 2. If the flagged heat-map values matter to readers, the fix belongs in that figure's script (larger cells or fewer printed values), not the viewer.
 
 ### 2026-12-14 11:43 · Claude (Opus 5.5) · lab-figure-format: a value left small inside its bar only breaks ties in the drawing-width choice (side branch figure-fit)
 - **Done:** 01aa7b8. A separate review found one figure laid out narrower at 600 px only so a single value could leave its bar, which crowded other labels onto their bar starts. small-in-bar now counts after every other finding and the bars/tight measures. That figure keeps its earlier layout (its pictures are pixel-identical to before) and reports the one value. Across the 11 re-made figures: 0 findings at 860 px. At 600 px and in the drawer frame, 4 small-in-bar findings in 4 panels; each needs headroom in its figure script. Tests 45 passed.
