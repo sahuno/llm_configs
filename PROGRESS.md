@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Samuel: go/no on merging side branch figure-fit into main (contrast and label-far checks added 2026-12-14; 0 fit findings at 860, 600 and the 617x560 drawer frame on 11 figures). Agent, when denkyem is online: chezmoi update + llm_configs pull + plugin update there; on the Mac: pull both repos and update bio-skills to 1.7.1
+next_action: Samuel: go/no on merging side branch figure-fit into main (in-bar value rule and small-in-bar finding added 2026-12-14; 45 tests pass; 0 fit findings at 860 px on 11 figures). Agent, when denkyem is online: chezmoi update + llm_configs pull + plugin update there; on the Mac: pull both repos and update bio-skills to 1.7.1
 blockers: none
 updated: 2026-12-14
 shared_copy: none
@@ -40,6 +40,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-14 11:24 · Claude (Opus 5.5) · lab-figure-format: a value too small to read inside its bar goes just beyond the bar end; new finding small-in-bar (side branch figure-fit)
+- **Done:** 96669e5, asked for by the Mac session on 2026-12-14. When a narrow frame shows the drawing smaller, the viewer moves a value printed inside a bar if its digits would be under 6.5 px tall on screen. Digit height is taken as 0.716 of the font size, because headless Firefox rounds glyph bounds to whole pixels; for the usual 10 px label this applies below about 90%. The value goes just beyond the end of its bar (the nearer end first, then the other), in the theme's text colour. It moves only if that spot is inside the panel and clear of labels, other bars and every point or line. Heat-map cells are never moved, and nothing changes at full size. A value that cannot move is reported as small-in-bar, which the drawing-width choice counts like any other finding. The bar-cover measure counts a moved value as still on its bar. Tests: 45 passed; the new test on made-up data checks values inside at 860 px, above their bars at 600 px, the theme colour, and the finding when the move is off. On 11 manuscript figures re-made with it: 0 findings at 860 x 720. At 600 x 720 and in the drawer frame, 3 panels still have values with no room beyond their bars. Two figures changed drawing width at 600 px: one became smaller (77% to 74%) so every value fits above its bar; one became larger (71% to 89%).
+- **Key paths:** science-skills/lab-figure-format/interactive_html.py; fit_check.py; test_fit_check.py; SKILL.md
+- **Commands that worked:** cd science-skills/lab-figure-format && PATH=~/miniforge3/envs/snakemake/bin:$PATH python -m pytest -q (45 passed)
+- **Known issues / blockers:** Values that cannot move (no room above the tallest bar, stacked bars, replicate dots at the bar end) stay small and are reported; fixing them needs the figure script (more headroom), which is a plotted change. Checked in Firefox only.
+- **Exact next steps:** 1. Samuel: go or no on merging figure-fit into main.
 
 ### 2026-12-14 10:11 · Claude (Opus 5.5) · lab-figure-format tests: the contrast and short-frame tests now use neutral made-up data (side branch figure-fit)
 - **Done:** 4a154ff: the two tests added in bf30baa and beaaa62 had values and a plot box close to one real figure. They now print 42.0/31.0/27.0 and draw 30 points on a 0-20 by 10-50 grid, named 'made-up item A' to 'E'. Both still check the same thing: the old placement is caught at 600 x 440 and the new one has no findings. The earlier commits keep the old values in history; history was not rewritten (that would need a force-push).
