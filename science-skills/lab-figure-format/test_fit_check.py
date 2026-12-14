@@ -875,19 +875,24 @@ def test_a_value_too_small_to_read_in_a_heat_map_cell_is_reported_and_stays_in_i
 
 # ---- a value left too small only breaks a tie in the drawing-width choice ----
 
-def _full_height_bars():
-    """The made-up six-panel figure; panels B to F each hold two bars that fill the panel's height,
-    each with its value printed inside in white. Above and below the bars is outside the panel,
-    so a value shown too small has no clear spot beyond its bar end."""
+def _bars_of_height(h, text):
+    """The made-up six-panel figure; panels B to F each hold two bars of height ``h`` (the axis
+    ends at 103), each with the value ``text`` printed upright inside near its top, in white."""
     scene = demo_scene()
     label = {"coord": "data", "size": 6.5, "color": "#ffffff", "alpha": 1, "italic": False, "bold": True,
              "ha": "right", "va": "middle", "angle": 90}
     for panel in scene["panels"][1:]:
         layer = panel["layers"][0]
-        layer["bars"] = [dict(layer["bars"][0], y=0.0, h=103.0), dict(layer["bars"][1], y=0.0, h=103.0)]
+        layer["bars"] = [dict(layer["bars"][0], y=0.0, h=h), dict(layer["bars"][1], y=0.0, h=h)]
         panel["layers"] = [layer]
-        panel["texts"] = [{**label, "text": "50.0", "x": 1.0, "y": 100.0}, {**label, "text": "50.0", "x": 2.0, "y": 100.0}]
+        panel["texts"] = [{**label, "text": text, "x": 1.0, "y": h - 3}, {**label, "text": text, "x": 2.0, "y": h - 3}]
     return scene
+
+
+def _full_height_bars():
+    """Bars that fill the panel's height: above and below them is outside the panel, so a value
+    shown too small has no clear spot beyond its bar end."""
+    return _bars_of_height(103.0, "50.0")
 
 
 @needs_browser
@@ -912,3 +917,35 @@ def test_a_value_left_too_small_only_breaks_a_tie_in_the_drawing_width_choice(wh
     # drawing wins: the titles are cut short. That is what the tie-break prevents.
     assert old["scale"] == 1, old["scale"]
     assert "cut-short" in _kinds(old) and kind not in _kinds(old), old["findings"]
+
+
+_TIE_BY_SMALL = """          const better = score !== best.score ? score < best.score
+            : t.small !== best.small ? t.small < best.small
+            : t.cell !== best.cell ? t.cell < best.cell : d < best.d;"""
+_TIE_BY_WIDTH = "          const better = score !== best.score ? score < best.score : d < best.d;"
+
+
+@needs_browser
+def test_between_equally_good_widths_the_one_that_leaves_fewer_values_too_small_wins():
+    # Panels grow with the drawing and the text does not, so above a bar of a given height
+    # there is room for its value only once the drawing is laid out wide enough. Where that
+    # happens depends on how wide the font draws the text, which differs between machines,
+    # so a range of made-up bar heights is tried. (Values in heat-map cells never move, so a
+    # wider drawing never leaves fewer of them small; the same comparison is not possible there.)
+    heights = range(60, 90, 2)
+    figs = {}
+    for h in heights:
+        html = IH.render_scene_html(_bars_of_height(float(h), "50.0 (n = 12)"))
+        assert html.count(_TIE_BY_SMALL) == 1
+        figs[f"rule_{h}"] = html
+        figs[f"plain_{h}"] = html.replace(_TIE_BY_SMALL, _TIE_BY_WIDTH)      # ties go to the narrower width only
+    reps = {r["figure"]: r for r in FC.check_figures(figs, sizes=((600, 720),), themes=("light",))}
+    differ = [h for h in heights if reps[f"rule_{h}"]["scale"] != reps[f"plain_{h}"]["scale"]]
+    assert differ, {h: (reps[f"rule_{h}"]["scale"], reps[f"plain_{h}"]["scale"]) for h in heights}
+    for h in differ:
+        rule, plain = reps[f"rule_{h}"], reps[f"plain_{h}"]
+        # ties going to the narrower width: nothing is cut, but every value is left too small in its bar
+        assert _kinds(plain) == {"small-in-bar"}, (h, plain["findings"])
+        # the tie-break: a wider drawing where each value fits just above its bar, nothing to report
+        assert rule["scale"] < plain["scale"] and rule["findings"] == [], (h, rule["scale"], rule["findings"])
+        assert any("beyond the bar end" in n for n in rule["notes"]), (h, rule["notes"])

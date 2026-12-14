@@ -329,7 +329,9 @@ its bar: above a standing bar, past the end of a lying one, in the theme's text 
 there only if that spot is inside the panel and clear of other labels, of other bars and of every
 point or line; otherwise the value stays and `small-in-bar` reports it. Values in heat-map cells
 are never moved: one whose digits would be under 6.5 px on screen is reported as `small-in-cell`
-(text without a digit is not counted). At full size nothing changes. In choosing how wide to lay out a narrow-frame drawing, a value left small
+(text without a digit is not counted). This covers heat maps drawn as cells, as the R companion
+writes a `geom_tile`; a heat map drawn as one image (matplotlib `imshow` or `pcolormesh`) is not
+checked for this yet. At full size nothing changes. In choosing how wide to lay out a narrow-frame drawing, a value left small
 inside its bar only breaks ties, and a value small in a cell breaks a tie after that: a width where labels crowd onto bars or each other,
 or where text is cut, is worse. In the dark theme the viewer already switches a
 label on a bar to white or near-black when its own colour has contrast under 3; in the light theme it
