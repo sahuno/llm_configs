@@ -501,3 +501,107 @@ def test_marks_stay_full_strength_when_the_name_is_nowhere_in_the_chosen_panel(t
     for letter in "BCDEF":                              # full-strength mark in every panel that holds the name
         r = rect[letter]
         assert ((xs >= r["x"]) & (xs <= r["x"] + r["w"])).sum() > 50, letter
+
+
+# ---- keys that are not a named series: a colour scale, a text mark, an upright label ----
+
+def _heat_like_panel():
+    """One made-up scatter coloured by a continuous score, with marks the series names cannot explain."""
+    rng = np.random.default_rng(42)
+    n = 24
+    ramp = ["#f1f5f9", "#93c5fd", "#0072b2"]
+    return {
+        "id": "panel_0", "letter": "A", "title": "Made-up scores on a colour scale",
+        "xlabel": "Made-up x", "ylabel": "Made-up y", "bbox": [0.12, 0.14, 0.76, 0.72],
+        "xlim": [0, 10], "ylim": [0, 10], "xscale": "linear", "yscale": "linear", "xticks": None, "yticks": None,
+        "sharex": None, "sharey": None, "xgrid": True, "ygrid": True, "reflines": [], "texts": [],
+        "layers": [{
+            "type": "scatter", "id": "p0_s0", "label": "", "has_label": False, "swatch": ramp[-1], "hollow": False,
+            "color_scale": "continuous", "n": n,
+            "x": IH._pack_float32(rng.uniform(1, 9, n), False), "y": IH._pack_float32(rng.uniform(1, 9, n), False),
+            "color": {"mode": "palette", "palette": ramp, "idx": IH._pack_uint(rng.integers(0, 3, n), False), "alpha": 0.9},
+            "radius": {"mode": "single", "r": 4}, "label_col": None, "link_keys": [],
+            "meta": IH._pack_columnar_meta({"item": [f"item{i}" for i in range(n)]}, None, False),
+        }],
+    }
+
+
+@needs_browser
+def test_a_colour_scale_and_a_text_mark_get_keys_in_the_legend(tmp_path):
+    scene = demo_scene()
+    panel = _heat_like_panel()
+    scene["panels"] = [panel]
+    # without a key the colours cannot be read: that is a finding
+    bare = _measure(scene)[0]
+    assert "no-legend" in _kinds(bare), bare["findings"]
+    panel["legend"] = [
+        {"label": "Made-up score", "kind": "ramp", "ramp": ["#f1f5f9", "#93c5fd", "#0072b2"], "vmin": "0.1", "vmax": "0.9", "key": True},
+        {"label": "p < 0.05", "kind": "glyph", "glyph": "*", "color": "#111111", "key": True},
+        {"label": "Made-up fitted line", "kind": "line", "color": "#334155", "key": True},
+    ]
+    rep = _measure(scene, export_dir=tmp_path)[0]
+    assert rep["findings"] == [], rep["findings"]
+    assert rep["legend"][0]["entries"] == ["Made-up score", "p < 0.05", "Made-up fitted line"]
+    # the exported picture carries the colour bar itself, both ends of the ramp
+    g = rep["legend"][0]
+    img = plt.imread(rep["export_png"])
+    crop = img[int(2 * g["y"]):int(2 * (g["y"] + g["h"])) + 1, int(2 * g["x"]):int(2 * (g["x"] + g["w"])) + 1]
+    assert _has_colour(crop, "#0072b2", tol=0.06) and _has_colour(crop, "#f1f5f9", tol=0.06)
+
+
+@needs_browser
+def test_an_upright_value_label_stays_upright_on_its_own_bar():
+    scene = demo_scene()
+    panel = _bar_panel(0)
+    panel.update({"letter": "A", "id": "panel_0", "bbox": [0.1, 0.12, 0.8, 0.76], "ylim": [0, 300]})
+    label = {"coord": "data", "size": 6.5, "color": "#111111", "alpha": 1, "italic": False, "bold": True,
+             "ha": "left", "va": "middle", "angle": 90}
+    panel["texts"] = [{**label, "text": "123.4 made-up units (n = 56)", "x": 1.0, "y": 104.0},
+                      {**label, "text": "98.7 made-up units (n = 43)", "x": 2.0, "y": 104.0}]
+    scene["panels"] = [panel]
+    rep = _measure(scene)[0]
+    assert rep["findings"] == [], rep["findings"]
+    plot = rep["panels"][0]["rect"]
+    boxes = sorted(rep["label_boxes"], key=lambda b: b["x0"])
+    assert len(boxes) == 2
+    for b, centre in zip(boxes, (1.0, 2.0)):
+        assert (b["y1"] - b["y0"]) > 3 * (b["x1"] - b["x0"]), b          # taller than wide: upright
+        bar_centre = plot["x"] + plot["w"] * (centre - 0.4) / (2.6 - 0.4)
+        assert abs((b["x0"] + b["x1"]) / 2 - bar_centre) <= 2, b          # still over its own bar
+        assert b["y0"] >= plot["y"] - 1, b                                # inside the panel
+
+
+def test_r_companion_writes_a_colour_scale_key_and_the_keys_the_script_names(tmp_path):
+    import subprocess
+    rscript = shutil.which("Rscript") or os.path.expanduser("~/miniforge3/envs/r-env/bin/Rscript")
+    if not os.path.exists(rscript):
+        pytest.skip("Rscript not available")
+    probe = subprocess.run([rscript, "-e", "stopifnot(requireNamespace('ggplot2', quietly=TRUE), requireNamespace('jsonlite', quietly=TRUE))"],
+                           capture_output=True, text=True)
+    if probe.returncode != 0:
+        pytest.skip("R ggplot2/jsonlite missing")
+    r_code = f"""
+suppressPackageStartupMessages(library(ggplot2))
+source("{os.path.join(_HERE, 'lab_figure_format.R')}")
+set.seed(42)
+df <- data.frame(a = runif(30), b = runif(30), score = runif(30, 0.2, 0.8))
+p <- ggplot(df, aes(a, b, colour = score)) + geom_point() +
+  scale_colour_gradient(low = "#F1F5F9", high = "#0072B2", name = "Made-up score") +
+  annotate("text", x = 0.5, y = 0.5, label = "made-up upright note", angle = 90) + labs(title = "A. Made-up points")
+save_figure_4fmt(p, "r_keys", outdir = "{tmp_path}", width = 5, height = 4, formats = c("html"), verbose = FALSE,
+                 legend_keys = list(A = list(list(label = "p < 0.05", kind = "glyph", glyph = "*"))))
+bad <- tryCatch({{ save_figure_4fmt(p, "r_keys_bad", outdir = "{tmp_path}", width = 5, height = 4, formats = c("html"), verbose = FALSE,
+                 legend_keys = list(Z = list(list(label = "no such panel", kind = "box", color = "#000000")))); "accepted" }},
+                error = function(e) "refused")
+cat("BAD:", bad, "\\n")
+"""
+    res = subprocess.run([rscript, "-e", r_code], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    assert "BAD: refused" in res.stdout, res.stdout
+    panel = IH.scene_from_html((tmp_path / "html" / "r_keys.html").read_text(encoding="utf-8"))["panels"][0]
+    kinds = {e["label"]: e["kind"] for e in panel["legend"]}
+    assert kinds == {"Made-up score": "ramp", "p < 0.05": "glyph"}, panel["legend"]
+    ramp = next(e for e in panel["legend"] if e["kind"] == "ramp")
+    assert len(ramp["ramp"]) >= 8 and float(ramp["vmin"]) < float(ramp["vmax"])
+    assert any(t.get("angle") == 90 for t in panel["texts"]), panel["texts"]
+    assert any(l.get("color_scale") == "continuous" for l in panel["layers"])

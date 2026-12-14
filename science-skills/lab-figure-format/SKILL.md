@@ -231,6 +231,20 @@ DOM-per-dot SVG wrappers:
   legend you drew (`ax.legend()` / `fig.legend()`, carried over word for word),
   or from a category column that the point colours follow one to one. A name
   the panel already shows as its title or on its own axis gets no entry.
+- **Keys that are not a named series:** a continuous colour scale gets a small
+  colour bar in the legend (scale name, lowest value, bar, highest value), and a
+  size scale gets sized dots. The R companion writes both from the plot's own
+  scales. A mark the series names cannot explain (an asterisk, a fitted line, a
+  ring, a dashed reference line) gets a key only when the figure script names
+  it: `save_figure_4fmt(p, stem, legend_keys = list(B = list(list(label =
+  "p < 0.05", kind = "glyph", glyph = "*"))))`. Kinds: `box`, `line`, `dash`,
+  `point`, `ring`, `glyph`. The list is named by the panel letter the viewer
+  shows; a letter that is not in the figure stops the export. In a scene these
+  are entries of the panel's `legend` list with `key: true`.
+- **Upright value labels:** a text drawn at 90 degrees (`angle = 90` in ggplot2,
+  `rotation=90` in Matplotlib) stays upright in the interactive figure, is
+  measured as an upright box, and is only ever moved up or down, so it stays on
+  its own bar. Use it when a value label is wider than its bar.
 - **Labels are made to fit before anything is cut:** long panel titles and axis
   labels wrap, then use smaller type; crowded category tick labels wrap, then
   slant, then stand upright, the same way across a row of panels; a label inside

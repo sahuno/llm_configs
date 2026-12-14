@@ -145,6 +145,71 @@
   cmap
 }
 
+.layer_aes_names <- function(plot, layer) {
+  # Names of the aesthetics a layer maps to data (its own and, when inherited, the plot's)
+  nm <- tryCatch(names(layer$mapping), error = function(e) character(0))
+  if (isTRUE(layer$inherit.aes)) nm <- c(nm, tryCatch(names(plot$mapping), error = function(e) character(0)))
+  unique(sub("^color$", "colour", nm))
+}
+
+.extract_continuous_colour_scale <- function(b) {
+  # A continuous fill/colour scale whose guide is shown: what a colour bar needs
+  # (limits, 32-step ramp, name). NULL when the plot has none.
+  scales_list <- tryCatch(b$plot$scales$scales, error = function(e) list())
+  for (sc in scales_list) {
+    if (!inherits(sc, "ScaleContinuous")) next
+    aess <- tryCatch(sc$aesthetics, error = function(e) character(0))
+    hit <- intersect(aess, c("fill", "colour", "color"))
+    if (length(hit) == 0) next
+    if (identical(sc$guide, "none") || isFALSE(sc$guide)) next
+    lim <- tryCatch(as.numeric(sc$get_limits()), error = function(e) NULL)
+    if (is.null(lim) || length(lim) != 2 || any(!is.finite(lim)) || lim[1] == lim[2]) next
+    cols <- tryCatch(sc$map(seq(lim[1], lim[2], length.out = 32L)), error = function(e) NULL)
+    if (is.null(cols) || length(cols) != 32L) next
+    nm <- tryCatch(sc$name, error = function(e) NULL)
+    if (is.null(nm) || inherits(nm, "waiver") || !is.character(nm)) {
+      nm <- NULL
+      for (a in hit) if (is.null(nm) && is.character(b$plot$labels[[a]])) nm <- b$plot$labels[[a]]
+    }
+    inv <- tryCatch(sc$get_transformation()$inverse, error = function(e) NULL)
+    if (is.null(inv)) inv <- tryCatch(sc$trans$inverse, error = function(e) identity)
+    lim_data <- tryCatch(as.numeric(inv(lim)), error = function(e) lim)
+    return(list(
+      aesthetics = sub("^color$", "colour", hit),
+      label = gsub("[\r\n]+", " ", nm %||% ""),
+      vmin = lim_data[1], vmax = lim_data[2],
+      ramp = I(vapply(cols, function(cc) .to_hex_safe(cc, "#888888"), character(1), USE.NAMES = FALSE))
+    ))
+  }
+  NULL
+}
+
+.extract_size_legend <- function(b) {
+  # Named point sizes (a discrete size scale with a shown guide) as legend keys
+  out <- list()
+  scales_list <- tryCatch(b$plot$scales$scales, error = function(e) list())
+  for (sc in scales_list) {
+    if (!inherits(sc, "ScaleDiscrete")) next
+    aess <- tryCatch(sc$aesthetics, error = function(e) character(0))
+    if (!("size" %in% aess)) next
+    if (identical(sc$guide, "none") || isFALSE(sc$guide)) next
+    br <- tryCatch(sc$get_breaks(), error = function(e) NULL)
+    lb <- tryCatch(sc$get_labels(), error = function(e) NULL)
+    if (is.null(br) || length(br) < 2 || is.null(lb) || length(lb) != length(br)) next
+    keep <- !is.na(br)
+    br <- br[keep]; lb <- lb[keep]
+    sz <- tryCatch(as.numeric(sc$map(br)), error = function(e) NULL)
+    if (is.null(sz) || length(sz) != length(lb) || any(!is.finite(sz))) next
+    for (k in seq_along(lb)) {
+      out[[length(out) + 1L]] <- list(
+        label = gsub("[\r\n]+", " ", as.character(lb[k])), color = "#64748b", kind = "point",
+        r = round(max(2.0, min(11.0, sz[k] * 1.45)), 2), key = TRUE
+      )
+    }
+  }
+  out
+}
+
 .strip_patchwork_leaf <- function(p) {
   leaf <- p
   class(leaf) <- setdiff(class(leaf), "patchwork")
@@ -323,6 +388,9 @@
   n_panels <- nrow(layout_df)
   is_flip <- inherits(b$layout$coord, "CoordFlip")
   cmap <- .extract_color_legend_map(b)
+  size_keys <- .extract_size_legend(b)
+  # A colour scale gets a colour-bar key in the legend under its panel (no room is taken from the plot)
+  cscale <- .extract_continuous_colour_scale(b)
 
   max_row <- max(layout_df$ROW)
   max_col <- max(layout_df$COL)
@@ -441,6 +509,9 @@
       }
       if (nrow(ld) == 0) next
       geom_cls <- class(plot$layers[[li]]$geom)[1]
+      # does this layer take its colours from the continuous scale?
+      layer_on_cscale <- !is.null(cscale) &&
+        any(cscale$aesthetics %in% .layer_aes_names(plot, plot$layers[[li]]))
 
       layer_df_raw <- plot$layers[[li]]$data
       layer_df <- if (!is.null(layer_df_raw) && !inherits(layer_df_raw, "waiver") && is.data.frame(layer_df_raw)) {
@@ -588,6 +659,7 @@
             link_keys = list(),
             bars = bars
           )
+          if (layer_on_cscale && "fill" %in% cscale$aesthetics) layers[[length(layers)]]$color_scale <- "continuous"
           s_idx <- s_idx + 1L
           total_points <- total_points + length(bars)
         }
@@ -763,7 +835,7 @@
       }
 
       # 8. Ribbons & Areas
-      if (geom_cls %in% c("GeomRibbon", "GeomArea") && all(c("x", "ymin", "ymax") %in% colnames(ld))) {
+      if (geom_cls %in% c("GeomRibbon", "GeomArea", "GeomDensity") && all(c("x", "ymin", "ymax") %in% colnames(ld))) {
         grp_vals <- if ("group" %in% colnames(ld)) unique(ld$group) else 1
         for (gv in grp_vals) {
           sub <- if ("group" %in% colnames(ld)) ld[ld$group == gv, , drop = FALSE] else ld
@@ -781,6 +853,26 @@
               polygons = list(list(c(p_lo$x, p_hi$x), c(p_lo$y, p_hi$y)))
             )
             s_idx <- s_idx + 1L
+            # An area or density curve drawn with an outline: the outline is the named series
+            out_col <- if ("colour" %in% colnames(sub)) sub$colour[1] else NA
+            if (geom_cls %in% c("GeomArea", "GeomDensity") && !is.na(out_col)) {
+              col_hex <- .to_hex_safe(out_col, "#0072b2")
+              leg_lbl <- cmap[[tolower(col_hex)]] %||% cmap[[tolower(.to_hex_safe(sub$fill[1], ""))]]
+              p_top <- map_xy(sub$x, sub$ymax)
+              layers[[length(layers) + 1L]] <- list(
+                type = "line", id = sprintf("p%d_s%d", global_pidx, s_idx),
+                label = leg_lbl %||% sprintf("Series %d", s_idx + 1L),
+                has_label = !is.null(leg_lbl),
+                color = col_hex, alpha = 0.95,
+                lw = if ("linewidth" %in% colnames(sub) && !is.na(sub$linewidth[1])) max(1.0, as.numeric(sub$linewidth[1]) * 1.6) else 1.6,
+                ls = .norm_linetype(if ("linetype" %in% colnames(sub)) sub$linetype[1] else "solid"),
+                marker = "none", ms = 4.0, n = length(p_top$x),
+                x = .pack_f32_b64(p_top$x), y = .pack_f32_b64(p_top$y),
+                label_col = NULL, link_keys = list(), meta = stats::setNames(list(), character(0))
+              )
+              s_idx <- s_idx + 1L
+              total_points <- total_points + length(p_top$x)
+            }
           }
         }
         next
@@ -826,6 +918,11 @@
         if (!any(ok)) next
         ld_ok <- ld[ok, , drop = FALSE]
         xv <- pts$x[ok]; yv <- pts$y[ok]
+
+        # Open shapes (0-14, and 21-25 drawn without a fill) are rings, not discs
+        shp_v <- if ("shape" %in% colnames(ld_ok) && is.numeric(ld_ok$shape)) ld_ok$shape else rep(19, nrow(ld_ok))
+        fill_na <- if ("fill" %in% colnames(ld_ok)) is.na(ld_ok$fill) else rep(TRUE, nrow(ld_ok))
+        is_hollow <- all(is.finite(shp_v) & ((shp_v >= 0 & shp_v <= 14) | (shp_v >= 21 & shp_v <= 25 & fill_na)))
 
         # Resolve point fill/colour (handle filled shapes 21-25)
         cols_hex <- vapply(seq_len(nrow(ld_ok)), function(k) {
@@ -881,11 +978,14 @@
           type = "scatter", id = sprintf("p%d_s%d", global_pidx, s_idx),
           label = leg_lbl %||% sprintf("Points %d", s_idx + 1L),
           has_label = !is.null(leg_lbl),
-          swatch = uniq_cols[1], hollow = FALSE, n = nrow(ld_ok),
+          swatch = uniq_cols[1], hollow = is_hollow, n = nrow(ld_ok),
           x = .pack_f32_b64(xv), y = .pack_f32_b64(yv),
           color = color_spec, radius = r_spec,
           label_col = packed$label_col, link_keys = list(), meta = packed$meta
         )
+        if (layer_on_cscale && "colour" %in% cscale$aesthetics && length(uniq_cols) > 1L) {
+          layers[[length(layers)]]$color_scale <- "continuous"
+        }
         s_idx <- s_idx + 1L
         total_points <- total_points + nrow(ld_ok)
         next
@@ -908,6 +1008,7 @@
           sz_mm <- if ("size" %in% colnames(ld) && is.finite(ld$size[k])) as.numeric(ld$size[k]) else 2.8
           sz_pt <- max(6.5, min(11.0, sz_mm * 2.6))
           ff <- if ("fontface" %in% colnames(ld) && !is.na(ld$fontface[k])) tolower(as.character(ld$fontface[k])) else "plain"
+          ang <- if ("angle" %in% colnames(ld) && is.numeric(ld$angle[k]) && is.finite(ld$angle[k])) ld$angle[k] %% 360 else 0
           texts_out[[length(texts_out) + 1L]] <- list(
             text = clean_t,
             x = as.numeric(pts$x[k]),
@@ -921,6 +1022,8 @@
             ha = ha,
             va = va
           )
+          # upright text (angle = 90) stays upright; other angles are drawn level
+          if (abs(ang - 90) < 1) texts_out[[length(texts_out)]]$angle <- 90
         }
         next
       }
@@ -968,13 +1071,24 @@
       reflines = reflines,
       texts = texts_out
     )
+    keys <- list()
+    if (!is.null(cscale) && any(vapply(layers, function(l) identical(l$color_scale, "continuous"), logical(1)))) {
+      keys[[1L]] <- list(
+        label = if (nzchar(cscale$label)) cscale$label else "colour scale", kind = "ramp", key = TRUE,
+        ramp = cscale$ramp, vmin = format(signif(cscale$vmin, 3)), vmax = format(signif(cscale$vmax, 3))
+      )
+    }
+    if (length(size_keys) > 0 && any(vapply(layers, function(l) identical(l$type, "scatter"), logical(1)))) {
+      keys <- c(keys, size_keys)
+    }
+    if (length(keys) > 0) panels_out[[pi]]$legend <- keys
   }
 
   list(panels = panels_out, total_points = total_points)
 }
 
 .extract_ggplot_scene <- function(plot, stem, width, height, data = NULL,
-                                  title = NULL, subtitle = NULL, notes = NULL) {
+                                  title = NULL, subtitle = NULL, notes = NULL, legend_keys = NULL) {
   # Capture patchwork-level plot_annotation title/subtitle if present
   pw_title <- if (inherits(plot, "patchwork") && !is.null(plot$patches$annotation$title)) {
     plot$patches$annotation$title
@@ -995,6 +1109,26 @@
     )
     all_panels <- c(all_panels, res$panels)
     total_points <- total_points + res$total_points
+  }
+  # Keys the figure script names itself (a ring, a fitted line, a "*" mark ...), by panel letter
+  if (is.list(legend_keys) && length(legend_keys) > 0) {
+    letters_now <- vapply(all_panels, function(pp) as.character(pp$letter), character(1))
+    for (lt in names(legend_keys)) {
+      hit <- which(letters_now == lt)
+      if (length(hit) != 1L) stop("legend_keys: no panel with letter '", lt, "' (panels: ", paste(letters_now, collapse = ", "), ")")
+      for (e in legend_keys[[lt]]) {
+        if (is.null(e$label) || !nzchar(e$label)) stop("legend_keys: every key needs a label")
+        kind <- e$kind %||% "box"
+        if (!kind %in% c("box", "line", "dash", "point", "ring", "glyph")) stop("legend_keys: unknown kind '", kind, "'")
+        if (kind == "glyph" && (is.null(e$glyph) || !nzchar(e$glyph))) stop("legend_keys: a glyph key needs glyph = \"*\" or similar")
+        if (kind != "glyph" && is.null(e$color)) stop("legend_keys: key '", e$label, "' needs a color")
+        all_panels[[hit]]$legend[[length(all_panels[[hit]]$legend) + 1L]] <- list(
+          label = as.character(e$label), kind = kind, key = TRUE,
+          color = if (!is.null(e$color)) .to_hex_safe(e$color, "#64748b") else NULL,
+          glyph = if (!is.null(e$glyph)) as.character(e$glyph) else NULL
+        )
+      }
+    }
   }
 
   main_title <- gsub("[\r\n]+", " ", title %||% pw_title %||% plot$labels$title %||% gsub("_", " ", stem))
@@ -1030,7 +1164,7 @@
 save_figure_4fmt <- function(plot, stem, outdir = "figures", width = 7.2, height = 5.0,
                              dpi = 300, formats = c("png", "pdf", "svg", "html"),
                              data = NULL, title = NULL, subtitle = NULL, notes = NULL,
-                             igv = NULL,
+                             igv = NULL, legend_keys = NULL,
                              python_bin = Sys.which("python3"), verbose = TRUE) {
   written <- character(0)
   python_bin <- .resolve_python_bin(python_bin)
@@ -1062,7 +1196,7 @@ save_figure_4fmt <- function(plot, stem, outdir = "figures", width = 7.2, height
       if (nzchar(python_bin) && file.exists(compiler) && requireNamespace("jsonlite", quietly = TRUE)) {
         scene <- .extract_ggplot_scene(
           plot, stem, width, height,
-          data = data, title = title, subtitle = subtitle, notes = notes
+          data = data, title = title, subtitle = subtitle, notes = notes, legend_keys = legend_keys
         )
         tmp_json <- tempfile(fileext = ".json")
         on.exit(unlink(tmp_json), add = TRUE)

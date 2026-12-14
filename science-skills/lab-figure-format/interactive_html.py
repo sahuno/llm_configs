@@ -731,6 +731,11 @@ def extract_figure_scene(
                 "ha": txt.get_ha(),
                 "va": txt.get_va(),
             }
+            try:
+                if abs(float(txt.get_rotation()) % 360.0 - 90.0) < 1.0:
+                    item["angle"] = 90
+            except Exception:
+                pass
             if isinstance(txt, Annotation):
                 try:
                     ax_x, ax_y = txt.xy
@@ -3020,7 +3025,7 @@ __IGV_HTML__
       plan.rank = 3;
       if (gap < 12) step = Math.ceil(12 / Math.max(gap, 0.5));
     }
-    const maxLen = 150;
+    const maxLen = 175;
     plan.labels = {};
     let longest = 0;
     idx.forEach((i, k) => {
@@ -3088,7 +3093,7 @@ __IGV_HTML__
       for (const e of ents) if (!g.entries.some(x => x.label === e.label)) g.entries.push(e);
       for (const h of hidden) if (!g.hidden.includes(h)) g.hidden.push(h);
     }
-    return groups.filter(g => g.entries.length + g.hidden.length >= 2
+    return groups.filter(g => g.entries.length + g.hidden.length >= 2 || g.entries.some(e => e.key)
       || g.panels.some(i => panelDataColours(state.panels[i], true).size >= 2));
   }
   function legendStrip(g, prefix) {
@@ -3097,7 +3102,12 @@ __IGV_HTML__
     if (prefix) items.push({ type: "prefix", text: `${prefix}:`, w: textW(`${prefix}:`, bold) + 9 });
     for (const e of g.entries) {
       const text = cutText(e.label, font, maxW - 34);
-      items.push({ type: "entry", entry: e, text, w: 15 + textW(text, font) + 14, cut: text !== e.label });
+      // a colour-bar key reads: low value, the bar, high value, then the name of the scale
+      const sw = e.kind === "ramp" ? 0
+        : (e.kind === "glyph" ? Math.ceil(textW(e.glyph, bold)) + 5 : (e.kind === "dash" ? 21 : 15));
+      // a colour-bar key reads: name of the scale, low value, the bar, high value
+      const tail = e.kind === "ramp" ? Math.ceil(8 + textW(e.vmin, font) + 5 + 72 + 5 + textW(e.vmax, font)) : 0;
+      items.push({ type: "entry", entry: e, text, sw, w: sw + textW(text, font) + tail + 14, cut: text !== e.label });
     }
     if (state.exporting && g.hidden.length) {
       const text = cutText(`Not drawn (hidden by the reader): ${g.hidden.join(", ")}`, `italic ${font}`, maxW - 8);
@@ -3242,21 +3252,50 @@ __IGV_HTML__
             ctx.globalAlpha = off ? 0.35 : 1;
             ctx.fillStyle = e.color;
             ctx.strokeStyle = e.color;
-            if (e.kind === "line") {
+            if (e.kind === "ramp") {
+              ctx.fillStyle = textColor;
+              ctx.font = st.font;
+              const vx = x + textW(it.text, st.font) + 8;
+              ctx.fillText(e.vmin, vx, y + 8);
+              recText("legend", g.panels[0], e.vmin, vx, y + 8);
+              const bx = vx + textW(e.vmin, st.font) + 5;
+              const grad = ctx.createLinearGradient(bx, 0, bx + 72, 0);
+              e.ramp.forEach((hex, k) => grad.addColorStop(k / (e.ramp.length - 1), hex));
+              ctx.fillStyle = grad;
+              ctx.fillRect(bx, y + 3, 72, 10);
+              ctx.strokeStyle = textColor; ctx.lineWidth = 0.6;
+              ctx.strokeRect(bx + 0.5, y + 3.5, 71, 9);
+              ctx.fillStyle = textColor;
+              ctx.fillText(e.vmax, bx + 77, y + 8);
+              recText("legend", g.panels[0], e.vmax, bx + 77, y + 8);
+            } else if (e.kind === "glyph") {
+              ctx.fillStyle = textColor;
+              ctx.font = st.bold;
+              ctx.fillText(e.glyph, x, y + 8);
+              recText("legend", g.panels[0], e.glyph, x, y + 8);
+            } else if (e.kind === "line") {
               ctx.lineWidth = 2.2;
               ctx.beginPath(); ctx.moveTo(x, y + 8); ctx.lineTo(x + 11, y + 8); ctx.stroke();
+            } else if (e.kind === "dash") {
+              ctx.lineWidth = 1.6;
+              ctx.setLineDash([4, 3]);
+              ctx.beginPath(); ctx.moveTo(x, y + 8); ctx.lineTo(x + 17, y + 8); ctx.stroke();
+              ctx.setLineDash([]);
+            } else if (e.kind === "ring") {
+              ctx.lineWidth = 1.6;
+              ctx.beginPath(); ctx.arc(x + 5.5, y + 8, 4.5, 0, Math.PI * 2); ctx.stroke();
             } else if (e.kind === "point") {
-              ctx.beginPath(); ctx.arc(x + 5.5, y + 8, 4.5, 0, Math.PI * 2); ctx.fill();
+              ctx.beginPath(); ctx.arc(x + 5.5, y + 8, e.r ? Math.max(2, Math.min(5.5, e.r)) : 4.5, 0, Math.PI * 2); ctx.fill();
             } else {
               ctx.fillRect(x, y + 3, 10, 10);
             }
             ctx.fillStyle = textColor;
             ctx.font = st.font;
-            ctx.fillText(it.text, x + 15, y + 8);
-            const tr = recText("legend", g.panels[0], it.text, x + 15, y + 8, it.cut ? { truncated: true, full: e.label } : null);
+            ctx.fillText(it.text, x + it.sw, y + 8);
+            const tr = recText("legend", g.panels[0], it.text, x + it.sw, y + 8, it.cut ? { truncated: true, full: e.label } : null);
             if (off) {
               ctx.strokeStyle = textColor; ctx.lineWidth = 1;
-              ctx.beginPath(); ctx.moveTo(x + 15, y + 8.5); ctx.lineTo(tr.x1, y + 8.5); ctx.stroke();
+              ctx.beginPath(); ctx.moveTo(x + it.sw, y + 8.5); ctx.lineTo(tr.x1, y + 8.5); ctx.stroke();
             }
             if (e.toggle) state.legendHits.push({ x0: x - 2, y0: y, x1: x + it.w - 8, y1: y + 16, label: e.label });
           }
@@ -3278,6 +3317,11 @@ __IGV_HTML__
   // it sits on another label, on a mark that is not its own, or is cut off.
   function annBox(a, dx, dy) {
     const x = a.px + dx, y = a.py + dy;
+    if (a.rot) {
+      // upright text reads bottom to top: its length runs up the screen from the anchor
+      const u0 = a.align === "right" ? -a.w : (a.align === "center" ? -a.w / 2 : 0);
+      return { x0: x - a.asc, x1: x + a.desc, y0: y - u0 - a.w, y1: y - u0 };
+    }
     const l = a.align === "right" ? x - a.w : (a.align === "center" ? x - a.w / 2 : x);
     return { x0: l, x1: l + a.w, y0: y - a.asc, y1: y + a.desc };
   }
@@ -3343,6 +3387,8 @@ __IGV_HTML__
             // a label centred on its mark (a value over a bar) may not slide sideways
             // by more than half its width: it would read as the next bar's value
             if (a.align === "center" && Math.abs(dx) > a.w / 2 && !(ex || ey) && !onRefline) continue;
+            // an upright label stands over its own bar or point: it may move up or down, not sideways
+            if (a.rot && Math.abs(dx) > 1 && !ex) continue;
             if (clashes(a, cb, strict).length || onBars(cb) > bar0) continue;
             const d = Math.abs(dx) + Math.abs(dy) * 1.5;
             if (!best || d < best.d) best = { dx, dy, d };
@@ -3432,10 +3478,19 @@ __IGV_HTML__
     const add = (e) => { if (e.label && !seen.has(e.label)) { seen.add(e.label); out.push(e); } };
     // a legend the author drew in the static figure comes first, word for word
     const layerNames = new Set(p.layers.filter(l => l.label && l.has_label !== false).map(l => String(l.label)));
-    for (const e of [].concat(Array.isArray(p.legend) ? p.legend : [], Array.isArray(SCENE.legend) ? SCENE.legend : [])) {
-      if (e && e.label && e.color) add({ label: String(e.label), color: hexNorm(e.color), kind: e.kind || "box", toggle: layerNames.has(String(e.label)) });
+    const given = [].concat(Array.isArray(p.legend) ? p.legend : [], Array.isArray(SCENE.legend) ? SCENE.legend : []).filter(Boolean);
+    // keys the figure script added (a ring, a fitted line, "*") come after the named series
+    const late = given.filter(e => e && e.key && e.kind !== "ramp");
+    for (const e of given.filter(e => !late.includes(e)).concat(null, late)) {
+      if (e === null) { addLayers(); continue; }
+      if (!e || !e.label) continue;
+      // a key the figure script wrote: a ring, a dashed line, a sized point, or a text mark such as "*"
+      if (e.kind === "ramp" && Array.isArray(e.ramp) && e.ramp.length > 1) add({ label: String(e.label), color: `ramp:${e.label}`, kind: "ramp", ramp: e.ramp.map(hexNorm), vmin: String(e.vmin ?? ""), vmax: String(e.vmax ?? ""), toggle: false, key: true });
+      else if (e.kind === "glyph" && e.glyph) add({ label: String(e.label), color: `glyph:${e.glyph}`, kind: "glyph", glyph: String(e.glyph), toggle: false, key: true });
+      else if (e.color) add({ label: String(e.label), color: hexNorm(e.color), kind: e.kind || "box", r: Number(e.r) || 0, toggle: layerNames.has(String(e.label)), key: Boolean(e.key) });
     }
-    for (const l of p.layers) {
+    function addLayers() {
+     for (const l of p.layers) {
       if (l.type === "heatmap") continue;
       if (l.label && l.has_label !== false) {
         const raw = l.swatch || (l.color && l.color.hex) || (typeof l.color === "string" ? l.color : "") || l.fill
@@ -3444,6 +3499,7 @@ __IGV_HTML__
       }
       const cats = paletteCategory(l);
       if (cats) cats.forEach(add);
+     }
     }
     return out;
   }
@@ -3464,8 +3520,11 @@ __IGV_HTML__
       if (l.type !== "bar") barsOnly = false;
     };
     const barPos = new Map(), barCol = new Map();
+    const hasBar = (Array.isArray(p.legend) ? p.legend : []).some(e => e && e.kind === "ramp" && Array.isArray(e.ramp));
     for (const l of p.layers) {
       if (!all && l.label && state.hiddenSeries.has(l.label)) continue;
+      // colours read off a colour bar drawn beside this panel are named by that bar
+      if (l.color_scale === "continuous" && hasBar) continue;
       if (l.type === "line") put(l.color, l);
       else if (l.type === "scatter") {
         if (l.color.mode === "single") put(l.color.hex, l);
@@ -4049,7 +4108,10 @@ __IGV_HTML__
         // than its panel is broken first where older figures stored " · " for a
         // line break, then between words.
         a.lines = String(t.text).split("\n");
-        if (FIX && a.lines.length === 1 && textW(a.lines[0], a.font) > r.w - 8) {
+        a.rot = Math.abs((Number(t.angle) || 0) - 90) < 1;
+        // an upright label starts a little clear of the bar end or point it is anchored to
+        if (a.rot) a.py += a.align === "left" ? -3 : (a.align === "right" ? 3 : 0);
+        if (FIX && !a.rot && a.lines.length === 1 && textW(a.lines[0], a.font) > r.w - 8) {
           a.lines = a.lines[0].split(" · ").flatMap(part => wrapText(part, a.font, Math.max(40, r.w - 8), 1e9).lines);
         }
         ctx.save();
@@ -4079,7 +4141,21 @@ __IGV_HTML__
         ctx.globalAlpha = a.t.alpha;
         ctx.textAlign = a.align;
         const x = a.px + a.dx, y = a.py + a.dy;
-        if (a.lines.length === 1) {
+        if (a.rot) {
+          ctx.translate(x, y);
+          ctx.rotate(-Math.PI / 2);
+          ctx.textBaseline = "middle";
+          const one = a.lines.length === 1;
+          if (one) ctx.textBaseline = a.baseline;
+          a.lines.forEach((ln, k) => {
+            const v = one ? 0 : -a.asc + (k + 0.5) * a.lh;
+            ctx.fillText(ln, 0, v);
+            const extra = { clip: true, angle: -Math.PI / 2 };
+            if (a.orig) extra.orig = a.orig;
+            if (!one) extra.block = a;
+            recText("annotation", pIdx, ln, x + v, y, extra);
+          });
+        } else if (a.lines.length === 1) {
           ctx.textBaseline = a.baseline;
           ctx.fillText(a.lines[0], x, y);
           recText("annotation", pIdx, a.lines[0], x, y, a.orig ? { clip: true, orig: a.orig } : { clip: true });
