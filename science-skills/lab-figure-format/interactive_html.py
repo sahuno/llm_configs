@@ -5654,21 +5654,25 @@ __IGV_HTML__
         // on bars than at the widest drawing (a note pushed onto a bar is not a
         // finding, but it is not what the author composed either), and no more
         // labels stand closer than 3 px side by side than at the widest drawing.
+        // A value left too small inside its bar (small-in-bar) only breaks a tie: a width
+        // where labels are crowded onto bars or each other is worse than one small value.
         const trial = (d) => {
           setDrawingWidth(d);
           computePanelRects();
           const rep = fitReport();
           // colour findings do not depend on the drawing width, so they do not steer it
-          return { n: rep.findings.filter(f => f.kind !== "no-legend" && f.kind !== "low-contrast").length, onBars: rep.label_bar_cover, tight: rep.tight_labels };
+          const f = rep.findings.filter(f => f.kind !== "no-legend" && f.kind !== "low-contrast");
+          const small = f.filter(f => f.kind === "small-in-bar").length;
+          return { n: f.length - small, small, onBars: rep.label_bar_cover, tight: rep.tight_labels };
         };
         const ref = trial(maxD);
-        let best = { d: maxD, score: ref.n };
+        let best = { d: maxD, score: ref.n, small: ref.small };
         for (const d of cands) {
           if (d === maxD) continue;
           const t = trial(d);
           const score = t.n + (t.onBars > ref.onBars + 0.15 ? 1 : 0) + (t.tight > ref.tight ? 1 : 0);
-          if (score < best.score || (score === best.score && d < best.d)) best = { d, score };
-          if (!score) break;
+          if (score < best.score || (score === best.score && (t.small < best.small || (t.small === best.small && d < best.d)))) best = { d, score, small: t.small };
+          if (!score && !t.small) break;
         }
         D = best.d;
         state.drawingMemo = { key, D };

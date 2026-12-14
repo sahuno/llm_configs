@@ -327,7 +327,8 @@ usual 10 px label that is below about 90 %), the viewer puts the value just beyo
 its bar: above a standing bar, past the end of a lying one, in the theme's text colour. It goes
 there only if that spot is inside the panel and clear of other labels, of other bars and of every
 point or line; otherwise the value stays and `small-in-bar` reports it. Values in heat-map cells
-are never moved. At full size nothing changes. In the dark theme the viewer already switches a
+are never moved. At full size nothing changes. In choosing how wide to lay out a narrow-frame drawing, a value left small
+inside its bar only breaks ties: a width where labels crowd onto bars or each other is worse. In the dark theme the viewer already switches a
 label on a bar to white or near-black when its own colour has contrast under 3; in the light theme it
 keeps the colour the script chose, as the PNG and PDF do, so the fix belongs in the script.
 

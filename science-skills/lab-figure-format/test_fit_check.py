@@ -732,9 +732,9 @@ def _old_label_placement(html):
     j = html.index("        const g0 = ownB ? boxGap(b0, ownB) : 0, reach = farReach(b0);")
     old = html[:i] + "        const ownB = null;\n" + html[j:]
     limit = "            if (ownB && !(dx === ex && dy === ey && (ex || ey)) && boxGap(cb, ownB) > g0 + reach) continue;\n"
-    score = 'f.kind !== "no-legend" && f.kind !== "low-contrast").length'
+    score = 'rep.findings.filter(f => f.kind !== "no-legend" && f.kind !== "low-contrast");'
     assert old.count(limit) == 1 and old.count(score) == 1
-    return old.replace(limit, "").replace(score, 'f.kind !== "no-legend" && f.kind !== "low-contrast" && f.kind !== "label-far").length')
+    return old.replace(limit, "").replace(score, 'rep.findings.filter(f => f.kind !== "no-legend" && f.kind !== "low-contrast" && f.kind !== "label-far");')
 
 
 @needs_browser
