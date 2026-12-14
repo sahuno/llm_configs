@@ -195,7 +195,8 @@ return api.setHiddenSeries ? api.setHiddenSeries(arguments[0]) : -1;
 
 def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_THEMES,
                   export_dir: str | os.PathLike | None = None, firefox: str | None = None,
-                  hide: list[str] | None = None, mark: tuple | None = None) -> list[dict]:
+                  hide: list[str] | None = None, mark: tuple | None = None,
+                  probe: str | None = None) -> list[dict]:
     """Measure each figure at each frame size and theme in headless Firefox.
 
     Parameters:
@@ -209,6 +210,9 @@ def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_T
             them in the legend (they must then be left out of the export).
         mark: ``(names, panel_letter)``; the figure is asked, the way a host page asks,
             to mark items by name, and its answer is returned as ``marked``.
+        probe: JavaScript run in the host page after each measurement (the figure's
+            window is ``document.getElementById('fig').contentWindow``); what it
+            returns is kept as ``probe``. For tests that click in the figure.
     Returns: one dict per figure/size/theme with ``figure``, ``frame``, ``theme``,
         ``status`` (``"measured"`` or ``"not-measured"``), ``findings`` (list of
         dicts with ``kind``, ``panel``, ``px``, ``message``), ``counts``, ``notes``.
@@ -296,6 +300,8 @@ def check_figures(figures: dict[str, str], sizes=DEFAULT_SIZES, themes=DEFAULT_T
                         rep["export_png"] = str(png)
                         rep["export_legend"] = exported["legend"]
                     first = False
+                    if probe:
+                        rep["probe"] = m.js(probe)
                     out.append(rep)
         try:
             m.cmd("Marionette:Quit", {"flags": ["eForceQuit"]})
@@ -327,8 +333,9 @@ def format_report(reports: list[dict]) -> str:
             lines.append(f"== {head}: NOT MEASURED ({r.get('reason', '')})")
             continue
         n = len(r["findings"])
+        shown = "" if r.get("scale", 1) == 1 else f", shown at {round(100 * r['scale'])}%, smallest text {r.get('min_text_px')} px"
         lines.append(f"== {head}: {n} finding{'s' if n != 1 else ''}"
-                     f"  (drawing {r['width']}x{r['height']} px, {r['texts']} pieces of text measured)")
+                     f"  (drawing {r['width']}x{r['height']} px{shown}, {r['texts']} pieces of text measured)")
         for f in r["findings"]:
             at = f.get("where") or {}
             lines.append(f"   - [{f['kind']}] {f['message']}  at x={at.get('x')}, y={at.get('y')}")

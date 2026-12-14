@@ -2035,6 +2035,7 @@ __IGV_HTML__
     colorbars: SCENE.colorbars || [],
     activePanelIdx: 0,
     maximizedPanelIdx: null,
+    scale: 1, stageW: 0, stageH: 0, drawingMemo: null,
     mode: "pan", // "pan" | "box" | "brush"
     theme: "light",
     hiddenSeries: new Set(),
@@ -2606,7 +2607,7 @@ __IGV_HTML__
       if (idx >= 0) {
         state.activePanelIdx = idx;
         state.maximizedPanelIdx = idx;
-        computePanelRects();
+        relayout();
       }
     }
     const selParam = params.get("select");
@@ -2846,13 +2847,13 @@ __IGV_HTML__
     btn.type = "button";
     btn.textContent = isMax ? "⤡" : "⤢";
     btn.title = isMax ? "Restore multi-panel view (Esc)" : `Expand Panel ${panel.letter}`;
-    btn.style.left = `${panel.rect.x + panel.rect.w - 26}px`;
-    btn.style.top = `${Math.max(2, panel.rect.y - 24)}px`;
+    btn.style.left = `${(panel.rect.x + panel.rect.w) * state.scale - 26}px`;
+    btn.style.top = `${Math.max(2, panel.rect.y * state.scale - 24)}px`;
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       state.maximizedPanelIdx = isMax ? null : idx;
       state.activePanelIdx = idx;
-      computePanelRects();
+      relayout();
       requestRender();
     });
     overlaysEl.appendChild(btn);
@@ -2884,6 +2885,9 @@ __IGV_HTML__
   // only as a last resort cut with "…" (which the fit check always reports).
   // A scene with "fit": "off" keeps one-line labels and no drawn legend.
   const FIX = SCENE.fit !== "off";
+  const DESIGN_W = 860;            // px: the width figures are composed for
+  const MIN_TEXT_PX = 6.5;         // px on screen (about 5 pt, the smallest size journals accept in a figure)
+  const SCALE_FLOOR = MIN_TEXT_PX / 10;   // the viewer's own smallest text is 10 px
   const SANS = "Arial, Helvetica, sans-serif";
   const _tw = new Map();
   function textW(text, font) {
@@ -3057,7 +3061,7 @@ __IGV_HTML__
     for (const i of idx) if (plan.show[i]) { plan.shown++; plan.maxW = Math.max(plan.maxW, textW(ticks[i].label, font)); }
     return plan;
   }
-  const xLabelPlan = (p, r) => fitText(p.xlabel, "600 ", [12, 11, 10], Math.max(60, r.w + 24), 3);
+  const xLabelPlan = (p, r) => fitText(p.xlabel, "600 ", [12, 11, 10], Math.max(p.xlabOver < 12 ? 40 : 60, r.w + 2 * (p.xlabOver === undefined ? 12 : p.xlabOver)), 3);
   const yLabelPlan = (p, r) => fitText(p.ylabel, "600 ", [12, 11, 10], Math.max(60, r.h + 20), 2);
 
   // ---- Legend drawn on the figure itself, so every export carries it --------
@@ -3149,6 +3153,20 @@ __IGV_HTML__
         r.x += d; r.w -= d;
       }
       p.leftRoom = r.x - edge;
+    }
+    // An x-axis label may be wider than its panel by 12 px on each side, but
+    // only as far as half the gap to the panel beside it (two neighbours'
+    // labels otherwise ran into each other).
+    for (const [, p] of vis) {
+      const r = p.rect;
+      let gap = Infinity;
+      for (const [, q] of vis) {
+        const sq = q.rect;
+        if (q === p || !q.xlabel || Math.abs((sq.y + sq.h) - (r.y + r.h)) > 40) continue;
+        const g = sq.x >= r.x + r.w ? sq.x - (r.x + r.w) : (r.x >= sq.x + sq.w ? r.x - (sq.x + sq.w) : Infinity);
+        gap = Math.min(gap, g);
+      }
+      p.xlabOver = Math.max(0, Math.min(12, Math.floor(gap / 2 - 4)));
     }
     // 2. what each panel needs above (title) and below (ticks, axis label)
     const rows = [];
@@ -3423,8 +3441,9 @@ __IGV_HTML__
     const quad = [[lx0, -asc], [lx0 + w, -asc], [lx0 + w, desc], [lx0, desc]]
       .map(([u, v]) => [x + u * c - v * sn, y + u * sn + v * c]);
     const xs = quad.map(q => q[0]), ys = quad.map(q => q[1]);
+    const fm = /([\d.]+)px/.exec(ctx.font);
     const rec = Object.assign({
-      role, panel: pIdx, text: String(text), quad,
+      role, panel: pIdx, text: String(text), quad, fpx: fm ? Number(fm[1]) : 0,
       x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys),
     }, extra || {});
     fit.texts.push(rec);
@@ -3697,6 +3716,11 @@ __IGV_HTML__
       });
     }
 
+    // The drawing is shown smaller in a narrow frame; relayout() never lets the
+    // viewer's own 10 px text fall under MIN_TEXT_PX on screen. Reported, not judged.
+    const sized = texts.filter(t => t.fpx > 0 && String(t.text).trim());
+    const minPx = sized.length ? Math.min(...sized.map(t => t.fpx)) * state.scale : 0;
+
     // 4. a label inside the plot sits on a mark it does not belong to
     const over = new Map();
     for (const t of texts) {
@@ -3745,7 +3769,7 @@ __IGV_HTML__
     // Labels printed on bars are counted, not judged: authors often put them
     // there on purpose. The count tells a reviewer where to look.
     const onBarsByPanel = {};
-    let labelsOnBars = 0;
+    let labelsOnBars = 0, barCover = 0;
     for (const t of texts) {
       if (t.role !== "annotation") continue;
       const area = Math.max(1, (t.x1 - t.x0) * (t.y1 - t.y0));
@@ -3754,6 +3778,7 @@ __IGV_HTML__
         const w = Math.min(t.x1, b.x1) - Math.max(t.x0, b.x0), h = Math.min(t.y1, b.y1) - Math.max(t.y0, b.y0);
         if (w > 0 && h > 0) cov += w * h;
       }
+      barCover += Math.min(1, cov / area);
       if (cov > 0.25 * area) { onBarsByPanel[t.panel] = (onBarsByPanel[t.panel] || 0) + 1; labelsOnBars++; }
     }
     const notes = fit.notes.slice();
@@ -3764,9 +3789,10 @@ __IGV_HTML__
     for (const f of findings) byKind[f.kind] = (byKind[f.kind] || 0) + 1;
     return {
       schema: "lab-figure-fit/v1", stem: SCENE.stem, width: W, height: H, theme: state.theme, embedded: isEmbedded,
+      scale: Math.round(state.scale * 1000) / 1000, min_text_px: Math.round(minPx * 10) / 10,
       panels: visiblePanels().map(([i, p]) => ({ letter: p.letter, rect: p.rect })),
       texts: texts.length, marks: fit.marks.length, legend: fit.legend ? fit.legend.summary : [],
-      findings, counts: byKind, notes, labels_on_bars: labelsOnBars, fixes: FIX,
+      findings, counts: byKind, notes, labels_on_bars: labelsOnBars, label_bar_cover: Math.round(barCover * 100) / 100, fixes: FIX,
       label_boxes: texts.filter(t => t.role === "annotation").slice(0, 500)
         .map(t => ({ panel: letter(t.panel), text: t.text, x0: Math.round(t.x0), y0: Math.round(t.y0), x1: Math.round(t.x1), y1: Math.round(t.y1) })),
     };
@@ -3791,7 +3817,8 @@ __IGV_HTML__
     const W = state.canvasW, H = state.canvasH;
     fitReset();
     ctx.save();
-    ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+    const k = state.dpr * (state.exporting ? 1 : state.scale);
+    ctx.setTransform(k, 0, 0, k, 0, 0);
     ctx.fillStyle = themeColor("--canvas-bg");
     ctx.fillRect(0, 0, W, H);
 
@@ -4891,7 +4918,7 @@ __IGV_HTML__
     searchBox.value = "";
     searchCountEl.textContent = "";
     focusMatchesBtn.style.display = "none";
-    computePanelRects();
+    relayout();
     requestRender();
     showToast("View reset");
   }
@@ -5045,8 +5072,8 @@ __IGV_HTML__
     state.exporting = false;
     state.hovered = prevHover;
     state.dpr = prevDpr;
-    canvas.width = Math.round(state.canvasW * prevDpr);
-    canvas.height = Math.round(state.canvasH * prevDpr);
+    canvas.width = Math.round(state.canvasW * state.scale * prevDpr);
+    canvas.height = Math.round(state.canvasH * state.scale * prevDpr);
     computePanelRects();
     renderAll();
     return url;
@@ -5125,7 +5152,7 @@ __IGV_HTML__
   // ---- Canvas Pointer Events ----------------------------------------------
   function canvasPos(e) {
     const rect = canvas.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    return { x: (e.clientX - rect.left) / state.scale, y: (e.clientY - rect.top) / state.scale };
   }
 
   canvas.addEventListener("wheel", (e) => {
@@ -5386,7 +5413,7 @@ __IGV_HTML__
     else if (e.key === "Escape") {
       if (typeof igvState !== "undefined" && igvState.open && typeof closeIgvDrawer === "function") {
         closeIgvDrawer();
-      } else if (state.maximizedPanelIdx !== null) { state.maximizedPanelIdx = null; computePanelRects(); requestRender(); }
+      } else if (state.maximizedPanelIdx !== null) { state.maximizedPanelIdx = null; relayout(); requestRender(); }
       else if (state.selected || state.pins.length || state.linkedMatches.length || state.brushedPoints.length) {
         state.selected = null;
         state.pins = [];
@@ -5411,13 +5438,65 @@ __IGV_HTML__
     }
     lastNarrow = nowNarrow;
     const rect = stageEl.getBoundingClientRect();
-    state.canvasW = Math.max(200, Math.floor(rect.width));
-    state.canvasH = Math.max(180, Math.floor(rect.height));
+    state.stageW = Math.max(200, Math.floor(rect.width));
+    state.stageH = Math.max(180, Math.floor(rect.height));
     state.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(state.canvasW * state.dpr);
-    canvas.height = Math.round(state.canvasH * state.dpr);
-    computePanelRects();
+    relayout();
     renderAll();
+  }
+
+  // ---- A frame too narrow for the figure --------------------------------
+  // Below DESIGN_W px the figure is first laid out at the frame's own width.
+  // If its labels do not fit there, it is laid out on a wider drawing and the
+  // whole drawing is shown smaller (as a picture would be), but never so small
+  // that 10 px text falls under MIN_TEXT_PX on screen. Layout, hit-testing and
+  // the fit report all work in the drawing's own px; only the pointer position
+  // and the panel buttons are converted.
+  function setDrawingWidth(D) {
+    const sw = state.stageW, sh = state.stageH;
+    const s = Math.min(1, sw / D);
+    state.scale = s;
+    state.canvasW = s === 1 ? sw : D;
+    state.canvasH = s === 1 ? sh : Math.round(sh * D / sw);
+    canvas.width = Math.round(sw * state.dpr);
+    canvas.height = Math.round(sh * state.dpr);
+  }
+  function relayout() {
+    if (!state.stageW) { computePanelRects(); return; }
+    const sw = state.stageW, sh = state.stageH;
+    let D = sw;
+    if (FIX && sw < DESIGN_W && state.maximizedPanelIdx === null) {
+      const key = `${sw}x${sh}`;
+      if (state.drawingMemo && state.drawingMemo.key === key) D = state.drawingMemo.D;
+      else {
+        const maxD = Math.min(DESIGN_W, Math.floor(sw / SCALE_FLOOR));
+        let cands = [sw, 660, 720, 760, 800, 830, DESIGN_W].filter(d => d >= sw && d <= maxD);
+        if (!cands.includes(maxD)) cands.push(maxD);
+        if ((SCENE.total_points || 0) > 50000) cands = [sw, maxD];      // each trial draws the figure once
+        // A width passes when nothing overlaps or is cut, and labels do not lie
+        // further on bars than at the widest drawing (a note pushed onto a bar is
+        // not a finding, but it is not what the author composed either).
+        const trial = (d) => {
+          setDrawingWidth(d);
+          computePanelRects();
+          const rep = fitReport();
+          return { n: rep.findings.filter(f => f.kind !== "no-legend").length, onBars: rep.label_bar_cover };
+        };
+        const ref = trial(maxD);
+        let best = { d: maxD, score: ref.n };
+        for (const d of cands) {
+          if (d === maxD) continue;
+          const t = trial(d);
+          const score = t.n + (t.onBars > ref.onBars + 0.15 ? 1 : 0);
+          if (score < best.score || (score === best.score && d < best.d)) best = { d, score };
+          if (!score) break;
+        }
+        D = best.d;
+        state.drawingMemo = { key, D };
+      }
+    }
+    setDrawingWidth(D);
+    computePanelRects();
   }
   window.addEventListener("resize", resizeCanvas);
 
@@ -5453,6 +5532,17 @@ __IGV_HTML__
     markSummary: () => markSummary(),
     isReady: () => state.ready === true,
     fitReport,
+    // Where the drawing is on screen (the drawing is shown smaller in a narrow frame).
+    scale: () => state.scale,
+    screenOfData: (panelIdx, x, y) => {
+      const p = state.panels[panelIdx], b = canvas.getBoundingClientRect();
+      return { x: b.left + dataToScreenX(p, toScale(x, p.xscale)) * state.scale, y: b.top + dataToScreenY(p, toScale(y, p.yscale)) * state.scale };
+    },
+    legendTargets: () => {
+      const b = canvas.getBoundingClientRect();
+      return (state.legendHits || []).map(h => ({ label: h.label, x: b.left + (h.x0 + h.x1) / 2 * state.scale, y: b.top + (h.y0 + h.y1) / 2 * state.scale }));
+    },
+    hiddenSeries: () => [...state.hiddenSeries],
     exportPngDataUrl,
     lastExportLegend: () => state.lastExportLegend || [],
     setHiddenSeries: (labels) => {

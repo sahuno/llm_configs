@@ -245,6 +245,15 @@ DOM-per-dot SVG wrappers:
   `rotation=90` in Matplotlib) stays upright in the interactive figure, is
   measured as an upright box, and is only ever moved up or down, so it stays on
   its own bar. Use it when a value label is wider than its bar.
+- **A frame narrower than 860 px:** the figure is first laid out at the frame's
+  own width. If its labels do not fit there, it is laid out on a wider drawing
+  (the narrowest of 660, 720, 760, 800, 830, 860 px where nothing overlaps or
+  is cut) and the whole drawing is shown smaller, as a picture would be.
+  Clicking, zooming, the legend and the panel buttons work as before. The
+  drawing is never shown below 65 % (the viewer's 10 px text stays 6.5 px, about
+  5 pt, on screen); in a frame narrower than about 560 px a busy figure can
+  therefore still have findings. Expanding one panel shows it at full size.
+  The PNG export is the full-size drawing.
 - **Labels are made to fit before anything is cut:** long panel titles and axis
   labels wrap, then use smaller type; crowded category tick labels wrap, then
   slant, then stand upright, the same way across a row of panels; a label inside
@@ -313,8 +322,11 @@ python3 science-skills/lab-figure-format/interactive_html.py \
     --from-html old_figure.html --out new_figure.html
 ```
 
-Limits worth knowing. A row of many panels cannot fit a 420 px frame: the check
-reports that honestly, the viewer does not re-flow panels. Only what the figure
+Limits worth knowing. A row of many panels cannot fit a 420 px frame: the viewer
+shows the drawing smaller but stops at 65 %, the check reports what is left, and
+the viewer does not re-flow panels. The report line says how small a drawing is
+shown ("shown at 74%, smallest text 7.4 px"); the exported PNG is the full-size
+drawing, so shrink it by that percentage to see what the reader sees. Only what the figure
 data stores can be shown: a name that was cut when the figure was made and is
 not stored anywhere else stays cut and is reported. Set `"fit": "off"` in a
 scene to switch the fixes and the drawn legend off (used by the tests).

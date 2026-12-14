@@ -625,3 +625,49 @@ def test_a_dark_label_printed_on_a_light_bar_stays_dark_in_the_dark_theme(tmp_pa
     crop = lambda b: img[int(2 * b["y0"]):int(2 * b["y1"]) + 1, int(2 * b["x0"]):int(2 * b["x1"]) + 1]
     assert _has_colour(crop(boxes[0]), "#111111", tol=0.08)          # on the pale bar: still dark
     assert not _has_colour(crop(boxes[1]), "#111111", tol=0.08)      # off the bar: the theme's light text
+
+
+# ---- a frame narrower than the figure was composed for ----------------------
+
+_JS_CLICK = """
+const w = document.getElementById('fig').contentWindow, api = w.__LAB_FIGURE__;
+const canvas = w.document.getElementById('plot-canvas');
+canvas.setPointerCapture = () => {};                    // a made-up pointer cannot be captured
+const press = (pt) => { for (const type of ['pointerdown', 'pointerup', 'click']) {
+  const Ev = type === 'click' ? w.MouseEvent : w.PointerEvent;
+  canvas.dispatchEvent(new Ev(type, {bubbles: true, clientX: pt.x, clientY: pt.y, button: 0, pointerId: 1, isPrimary: true})); } };
+press(api.screenOfData(1, 1.0, 30.0));                  // inside the first stacked bar of panel B
+const sel = api.getState().selected;
+const key = api.legendTargets().find(t => t.label === 'Cell type beta');
+press(key);
+const hidden = api.hiddenSeries();
+press(api.legendTargets().find(t => t.label === 'Cell type beta'));     // and back on, for the next frame size
+return JSON.stringify({scale: api.scale(), selected: sel && {panel: sel.panelIdx, kind: sel.kind},
+                       hidden: hidden, canvasCss: canvas.getBoundingClientRect().width});
+"""
+
+
+@needs_browser
+def test_a_narrow_frame_shows_the_whole_drawing_smaller_and_clicks_still_land(tmp_path):
+    scene = demo_scene()
+    wide, narrow = _measure(scene, sizes=((860, 720), (600, 720)), probe=_JS_CLICK)
+    assert wide["scale"] == 1 and wide["findings"] == [], wide["findings"]
+    # at 600 px the six panels do not fit side by side: the figure is laid out wider and shown smaller
+    assert narrow["scale"] < 1 and narrow["width"] > 600, (narrow["scale"], narrow["width"])
+    assert narrow["findings"] == [], narrow["findings"]
+    assert narrow["min_text_px"] >= 6.5
+    for rep in (wide, narrow):
+        got = json.loads(rep["probe"])
+        assert got["selected"] == {"panel": 1, "kind": "bar"}, got           # the bar under the pointer
+        assert "Cell type beta" in got["hidden"], got                               # the legend key under the pointer
+    # with the fixes off nothing is scaled, as before
+    assert _measure(demo_scene(fit="off"), sizes=((600, 720),))[0]["scale"] == 1
+
+
+@needs_browser
+def test_the_drawing_is_never_shown_so_small_that_text_cannot_be_read():
+    # a frame far too narrow: the viewer stops at 65% (10 px text stays 6.5 px on screen)
+    # and the report says what still does not fit
+    rep = _measure(demo_scene(), sizes=((300, 720),))[0]
+    assert 0.65 - 1e-6 <= rep["scale"] < 1 and rep["min_text_px"] >= 6.5
+    assert rep["findings"], "a six-panel figure cannot fit a 300 px frame"
