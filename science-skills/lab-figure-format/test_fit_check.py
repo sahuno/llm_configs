@@ -636,19 +636,19 @@ def test_a_label_that_cannot_be_read_on_its_bar_is_reported_in_either_theme():
         for bar in layer["bars"]:
             bar["fill"] = "#e69f00"                      # every bar amber
     label = {"coord": "data", "size": 9, "alpha": 1, "italic": False, "bold": True, "ha": "right", "va": "middle", "angle": 90}
-    panel["texts"] = [{**label, "text": "0.81 made-up", "x": 1.0, "y": 96.0, "color": "#ffffff"},     # white on amber: contrast about 2
-                      {**label, "text": "0.73 made-up", "x": 2.0, "y": 96.0, "color": "#0f172a"},     # dark on amber: reads well
-                      {**label, "text": "0.66 made-up", "x": 2.0, "y": 250.0, "color": "#ffffff"}]    # not on a bar: not this check
+    panel["texts"] = [{**label, "text": "42.0 made-up", "x": 1.0, "y": 96.0, "color": "#ffffff"},     # white on amber: contrast about 2
+                      {**label, "text": "31.0 made-up", "x": 2.0, "y": 96.0, "color": "#0f172a"},     # dark on amber: reads well
+                      {**label, "text": "27.0 made-up", "x": 2.0, "y": 250.0, "color": "#ffffff"}]    # not on a bar: not this check
     scene["panels"] = [panel]
     reps = {r["theme"]: r for r in _measure(scene, themes=("light", "dark"))}
     low = [f for f in reps["light"]["findings"] if f["kind"] == "low-contrast"]
-    assert len(low) == 1 and low[0]["pairs"] == 1 and "0.81 made-up" in low[0]["message"], reps["light"]["findings"]
+    assert len(low) == 1 and low[0]["pairs"] == 1 and "42.0 made-up" in low[0]["message"], reps["light"]["findings"]
     assert low[0]["contrast"] < 3 and low[0]["panel"] == "Panel A"
     # in the dark theme the viewer already draws that label in a colour that reads, so nothing is left to report
     assert "low-contrast" not in _kinds(reps["dark"]), reps["dark"]["findings"]
     # a label that reads on its bar is never reported, in either theme
     for r in reps.values():
-        assert not any("0.73 made-up" in f["message"] for f in r["findings"]), r["findings"]
+        assert not any("31.0 made-up" in f["message"] for f in r["findings"]), r["findings"]
 
 
 # ---- a frame narrower than the figure was composed for ----------------------
@@ -699,28 +699,28 @@ def test_the_drawing_is_never_shown_so_small_that_text_cannot_be_read():
 
 # ---- a short frame: a moved label must stay beside the point it names -------
 
-def _labelled_scatter(seed=44, n_labels=5):
-    """Made-up scatter: 26 points, the highest few named by a label with a short leader line."""
+def _labelled_scatter(seed=4, n_labels=5):
+    """Made-up scatter: 30 points, the highest few named by a label with a short leader line."""
     rng = np.random.default_rng(seed)
-    x = rng.uniform(1, 18, 26)
-    y = 0.74 + 0.08 * rng.beta(2, 2, 26)
+    x = rng.uniform(0, 20, 30)
+    y = 10 + 40 * rng.beta(2, 2, 30)
     layers, texts = [], []
     for k, i in enumerate(np.argsort(-y)[:n_labels]):
         side = 1 if k % 2 == 0 else -1
-        ax, ay = x[i] - side * 0.1, y[i] + 0.006
+        ax, ay = x[i] - side * 0.12, y[i] + 2.5
         layers.append({"type": "line", "id": f"l{k}", "label": "", "has_label": False, "color": "#94a3b8", "alpha": 0.85, "lw": 0.8,
                        "ls": "solid", "marker": "none", "ms": 0, "n": 2, "x": IH._pack_float32(np.array([x[i], ax]), False),
                        "y": IH._pack_float32(np.array([y[i], ay]), False), "label_col": None, "link_keys": [], "meta": {}})
-        texts.append({"text": f"made-up preset {k} (b{20 + 4 * k})", "x": float(ax), "y": float(ay), "coord": "data", "size": 6.9,
+        texts.append({"text": f"made-up item {'ABCDEFG'[k]}", "x": float(ax), "y": float(ay), "coord": "data", "size": 7.0,
                       "color": "#1e293b", "alpha": 1, "italic": False, "bold": True, "ha": "right" if side > 0 else "left", "va": "middle"})
-    layers.append({"type": "scatter", "id": "pts", "label": "Points", "has_label": False, "swatch": "#4c78a8", "hollow": False, "n": 26,
+    layers.append({"type": "scatter", "id": "pts", "label": "Points", "has_label": False, "swatch": "#4c78a8", "hollow": False, "n": 30,
                    "x": IH._pack_float32(x, False), "y": IH._pack_float32(y, False), "color": {"mode": "single", "color": "#4c78a8", "alpha": 0.9},
                    "radius": {"mode": "single", "r": 4.0}, "label_col": None, "link_keys": [], "meta": {}})
     scene = demo_scene()
-    scene.update({"stem": "made_up_labelled_scatter", "figsize_in": [13.5, 5.6], "total_points": 26})
+    scene.update({"stem": "made_up_labelled_scatter", "figsize_in": [13.0, 5.4], "total_points": 30})
     scene["panels"] = [{
         "id": "panel_0", "letter": "A", "title": "Made-up trade-off between two scores", "xlabel": "Made-up score one",
-        "ylabel": "Made-up score two", "bbox": [0.54, 0.08, 0.40, 0.84], "xlim": [0.5, 18.5], "ylim": [0.735, 0.83],
+        "ylabel": "Made-up score two", "bbox": [0.5, 0.1, 0.45, 0.8], "xlim": [-1, 21], "ylim": [8, 54],
         "xscale": "linear", "yscale": "linear", "xticks": None, "yticks": None, "sharex": None, "sharey": None,
         "xgrid": True, "ygrid": True, "layers": layers, "reflines": [], "texts": texts}]
     return scene
@@ -745,7 +745,7 @@ def test_in_a_short_frame_a_moved_label_stays_beside_its_point_and_a_drifted_one
     new = FC.check_figures({"new": html}, sizes=frame, themes=("light",))[0]
     # the old placement moved a label clear of the others but far from its point: the check catches it
     far = [f for f in old["findings"] if f["kind"] == "label-far"]
-    assert far and "made-up preset" in far[0]["message"] and far[0]["px"] > 12, old["findings"]
+    assert far and "made-up item" in far[0]["message"] and far[0]["px"] > 12, old["findings"]
     # the viewer now keeps every moved label beside its point, and nothing else is left to report
     assert new["findings"] == [], new["findings"]
     assert any("moved to clear" in n for n in new["notes"]), new["notes"]
