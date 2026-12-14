@@ -3,9 +3,9 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Samuel: go/no on merging side branch figure-fit (legend on exported figures + fit check; contains gene-links) into main. Agent, when denkyem is online: chezmoi update + llm_configs pull + plugin update there; on the Mac: pull both repos and update bio-skills to 1.7.1
+next_action: Samuel: go/no on merging side branch figure-fit (legend on exported figures, fit check, colour-bar and script-named keys, upright labels; contains gene-links) into main. Agent, when denkyem is online: chezmoi update + llm_configs pull + plugin update there; on the Mac: pull both repos and update bio-skills to 1.7.1
 blockers: none
-updated: 2026-12-13
+updated: 2026-12-14
 shared_copy: none
 ---
 
@@ -40,6 +40,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-14 01:00 · Claude (Fable 5.2) · lab-figure-format: colour-bar and script-named keys in the legend, upright value labels, density curves from R (side branch figure-fit)
+- **Done:** Viewer and R companion changes, tested with made-up data, needed to fix eight figures of two manuscripts (details in the livingManuscripts ledger, 2026-12-14). (1) A continuous colour scale gets a colour-bar key in the legend (name, lowest value, bar, highest value) and a size scale gets sized dots; the R companion writes both from the plot's own scales. (2) save_figure_4fmt(legend_keys = ...) lets a figure script name a key for a mark the series cannot explain (box, line, dash, point, ring, glyph such as an asterisk); a panel letter that is not in the figure stops the export. (3) Text drawn at 90 degrees stays upright, is measured upright and is moved only up or down. (4) geom_density is translated (it was dropped before, leaving a panel empty); open point shapes are drawn hollow. (5) Slanted tick labels may be a little longer before they are cut. Tests: 39 pass (3 new). Tried and dropped: a colour bar beside the panel (it squeezed the heat map), and letting labels in neighbouring rows share 3 px (glyphs then touched).
+- **Key paths:** science-skills/lab-figure-format/interactive_html.py; science-skills/lab-figure-format/lab_figure_format.R; science-skills/lab-figure-format/test_fit_check.py; science-skills/lab-figure-format/SKILL.md
+- **Commands that worked:** cd science-skills/lab-figure-format && PATH=~/miniforge3/envs/snakemake/bin:$PATH python -m pytest -q test_fit_check.py test_lab_figure_format.py
+- **Known issues / blockers:** Checked in headless Firefox only (no Chromium on iris). In frames narrower than about 700 px, legends and long slanted tick labels still collide with the row below: rows give up at most half their height. A dashed line series gets a solid key in the legend. When value labels are taller than the bars they sit on, the viewer lifts some half a bar above their bar end.
+- **Exact next steps:** 1. Samuel: go/no on merging side branch figure-fit into main. 2. If narrow frames matter: let a row with two legend strips push the next row down instead of shrinking. 3. Draw a dashed key for a dashed line series.
 
 ### 2026-12-13 18:51 · Claude (Fable 5.2) · lab-figure-format: the mark for a named item stands out from every series colour, and the panel the reader chose is the one clearly marked (side branch figure-fit)
 - **Done:** Two fixes in the interactive figure viewer, tested with made-up data. (1) The ring that marks a named item used a fixed orange that is also a common series colour. It is now the candidate colour furthest from every series colour of the figure, chosen per theme, drawn with a thin casing. This applies to every linked mark (host page, linked figures, linked click); the ring of the single clicked point is unchanged. (2) A host page can add panel: 'B' to its lab-figure-mark message. That panel gets a frame and full-strength marks, other panels a fainter mark. A name that stands only in the chosen panel's title or axis label still frames the panel. If the name is nowhere in the chosen panel, all marks stay full strength. The answer lab-figure-marked now carries matches, panels, counts, panel, inPanel, panelMarked (items, title or none) and ring. fit_check.check_figures(mark=(names, panel)) sends the same two messages a host page sends and returns the answer. Tests: 36 pass (4 new).
