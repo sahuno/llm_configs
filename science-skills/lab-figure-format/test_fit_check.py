@@ -751,3 +751,50 @@ def test_in_a_short_frame_a_moved_label_stays_beside_its_point_and_a_drifted_one
     assert any("moved to clear" in n for n in new["notes"]), new["notes"]
     # in the normal frame nothing changes: no label needed to move far there
     assert _measure(_labelled_scatter())[0]["findings"] == []
+
+
+# ---- a value too small to read inside its bar goes just beyond the bar end ----
+
+def _values_in_bars():
+    """Made-up figure: panel B has two plain bars, each with its value printed inside near the top, in white."""
+    scene = demo_scene()
+    panel = scene["panels"][1]
+    layer = panel["layers"][0]
+    layer["bars"] = [dict(layer["bars"][0], y=0.0, h=61.0), dict(layer["bars"][1], y=0.0, h=44.0)]
+    panel["layers"] = [layer]
+    label = {"coord": "data", "size": 6.5, "color": "#ffffff", "alpha": 1, "italic": False, "bold": True,
+             "ha": "right", "va": "middle", "angle": 90}
+    panel["texts"] = [{**label, "text": "61.0", "x": 1.0, "y": 58.0}, {**label, "text": "44.0", "x": 2.0, "y": 41.0}]
+    return scene
+
+
+@needs_browser
+def test_a_value_too_small_to_read_inside_its_bar_goes_just_beyond_the_bar_end(tmp_path):
+    scene = _values_in_bars()
+    full, small = _measure(scene, sizes=((860, 720), (600, 720)))
+
+    def bar_tops(rep):
+        r = rep["panels"][1]["rect"]
+        return [r["y"] + r["h"] * (1 - h / 103) for h in (61.0, 44.0)]
+
+    def boxes(rep):
+        return sorted((b for b in rep["label_boxes"] if b["panel"] == "Panel B"), key=lambda b: b["x0"])
+
+    # shown at full size the digits are big enough: the values stay inside their bars
+    assert full["scale"] == 1 and full["findings"] == [], full["findings"]
+    assert all(b["y1"] > top + 5 for b, top in zip(boxes(full), bar_tops(full)))
+    # shown smaller, their digits would be under 6.5 px: each goes just above its own bar
+    assert small["scale"] < 0.9 and small["findings"] == [], small["findings"]
+    assert any("beyond the bar end" in n for n in small["notes"]), small["notes"]
+    for b, top in zip(boxes(small), bar_tops(small)):
+        assert top - 8 <= b["y1"] <= top, (b, top)
+    # off its bar, a white value is drawn in the theme's text colour, not left white on white
+    rep = _measure(scene, sizes=((600, 720),), export_dir=tmp_path)[0]
+    img = plt.imread(rep["export_png"])
+    for b in boxes(rep):
+        assert _has_colour(img[int(2 * b["y0"]):int(2 * b["y1"]) + 1, int(2 * b["x0"]):int(2 * b["x1"]) + 1], "#0f172a", tol=0.08), b
+    # with the move switched off, the check reports the values left too small inside their bars
+    html = IH.render_scene_html(scene).replace("const MOVE_SMALL_IN_BAR = true;", "const MOVE_SMALL_IN_BAR = false;")
+    off = FC.check_figures({"off": html}, sizes=((600, 720),), themes=("light",))[0]
+    found = [f for f in off["findings"] if f["kind"] == "small-in-bar"]
+    assert found and found[0]["pairs"] == 2 and found[0]["px"] < 6.5 and found[0]["panel"] == "Panel B", off["findings"]

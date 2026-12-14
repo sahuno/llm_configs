@@ -303,6 +303,7 @@ position and the size in pixels:
 | `no-legend` | a panel uses several colours and the picture does not name them |
 | `label-far` | a label inside the plot was moved so far that it no longer sits beside the mark it names (more than 1.5 lines, at least 12 px, further than where the script put it) |
 | `low-contrast` | a label printed on a bar or cell has a colour that hardly stands out from it (contrast under 3, measured on the colour actually drawn, light and dark) |
+| `small-in-bar` | a value printed inside a bar is too small to read at the size the drawing is shown (its digits under 6.5 px tall on screen) and there was no clear spot just beyond the bar end to put it |
 
 Exit status: `0` no findings, `1` findings, `2` a figure could not be measured
 (made with older code: re-make it), `3` **not checked** because no browser is
@@ -318,7 +319,15 @@ or, when it was cut off or printed over another label, it goes to the nearest sp
 What it does not flag, by design: greys on unnamed layers (error bars, single
 data points over bars), bars whose colour only repeats their own axis position,
 and the placement of text over bars or heat-map cells (labels are often put there on purpose;
-only their colour is judged, by `low-contrast`). In the dark theme the viewer already switches a
+only their colour, by `low-contrast`, and their size, by `small-in-bar`, are judged).
+
+When a narrow frame shows the drawing smaller and a value printed inside a bar would have
+digits under 6.5 px tall on screen (digit height is taken as 0.716 of the font size; for the
+usual 10 px label that is below about 90 %), the viewer puts the value just beyond the end of
+its bar: above a standing bar, past the end of a lying one, in the theme's text colour. It goes
+there only if that spot is inside the panel and clear of other labels, of other bars and of every
+point or line; otherwise the value stays and `small-in-bar` reports it. Values in heat-map cells
+are never moved. At full size nothing changes. In the dark theme the viewer already switches a
 label on a bar to white or near-black when its own colour has contrast under 3; in the light theme it
 keeps the colour the script chose, as the PNG and PDF do, so the fix belongs in the script.
 

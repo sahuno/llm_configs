@@ -2888,6 +2888,12 @@ __IGV_HTML__
   const FIX = SCENE.fit !== "off";
   const DESIGN_W = 860;            // px: the width figures are composed for
   const MIN_TEXT_PX = 6.5;         // px on screen (about 5 pt, the smallest size journals accept in a figure)
+  // A value printed inside a bar needs its digits (not its font size) at least this tall
+  // on screen; when the drawing is shown smaller than that allows (for the usual 10 px
+  // label, below about 90%), the value goes just beyond the end of its bar.
+  const MIN_BAR_DIGIT_PX = 6.5;
+  const DIGIT_EM = 0.716;
+  const MOVE_SMALL_IN_BAR = true;
   const SCALE_FLOOR = MIN_TEXT_PX / 10;   // the viewer's own smallest text is 10 px
   const SANS = "Arial, Helvetica, sans-serif";
   const _tw = new Map();
@@ -3376,10 +3382,46 @@ __IGV_HTML__
       }
       return obs;
     };
+    // the bar a label is printed on (most of the label on it), unless that is a heat-map cell
+    const barUnder = (bx) => {
+      const area = Math.max(1, (bx.x1 - bx.x0) * (bx.y1 - bx.y0));
+      let cov = 0, best = null, most = 0;
+      for (const b of bars) {
+        const w = Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0), h = Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0);
+        if (w > 0 && h > 0) { cov += w * h; if (w * h > most) { most = w * h; best = b; } }
+      }
+      return cov >= 0.35 * area && best && !best.cell ? best : null;
+    };
     for (const a of ann) {
-      a.dx = 0; a.dy = 0;
+      a.dx = 0; a.dy = 0; a.offBar = false;
       const b0 = annBox(a, 0, 0);
       a.own = ownerMark(b0, marks);
+      // A value inside its bar whose digits would be too small to read at the size the
+      // drawing is shown goes just beyond the end of its bar (above a standing bar, past
+      // the end of a lying one), if that spot is clear; otherwise it stays and is reported.
+      const bar = MOVE_SMALL_IN_BAR && state.scale < 1 && a.digit * state.scale < MIN_BAR_DIGIT_PX ? barUnder(b0) : null;
+      if (bar) {
+        // the end of the bar nearer the label first, then the other end
+        const ends = [];
+        if (bar.y1 - bar.y0 >= bar.x1 - bar.x0) {
+          const dxc = a.rot ? 0 : (bar.x0 + bar.x1) / 2 - (b0.x0 + b0.x1) / 2;
+          const top = [dxc, bar.y0 - 3 - b0.y1], bottom = [dxc, bar.y1 + 3 - b0.y0];
+          ends.push(...(Math.abs(b0.y0 - bar.y0) <= Math.abs(bar.y1 - b0.y1) ? [top, bottom] : [bottom, top]));
+        } else {
+          const dyc = (bar.y0 + bar.y1) / 2 - (b0.y0 + b0.y1) / 2;
+          const right = [bar.x1 + 3 - b0.x0, dyc], left = [bar.x0 - 3 - b0.x1, dyc];
+          ends.push(...(Math.abs(bar.x1 - b0.x1) <= Math.abs(b0.x0 - bar.x0) ? [right, left] : [left, right]));
+        }
+        // clear of the panel edge, of other labels and of every point or line (a replicate
+        // dot at the bar end is data: a value is not printed over it)
+        const end = ends.find(([dx, dy]) => { const cb = annBox(a, dx, dy); return !clashes(a, cb, true).length && onBars(cb) <= 4; });
+        if (end) {
+          a.dx = end[0]; a.dy = end[1]; a.offBar = true;
+          a.cover0 = Math.min(1, onBars(b0) / Math.max(1, (b0.x1 - b0.x0) * (b0.y1 - b0.y0)));
+          placed.push(annBox(a, a.dx, a.dy));
+          continue;
+        }
+      }
       const obs = clashes(a, b0, false);
       if (obs.length) {
         const cands = [];
@@ -3448,9 +3490,9 @@ __IGV_HTML__
   // Every piece of text and every small mark is recorded while it is drawn, so
   // fitReport() can say which labels overlap, leave the figure, were cut short
   // or sit on a mark they do not belong to. Nothing here changes the drawing.
-  const fit = { texts: [], marks: [], notes: [], legend: null, markCount: {}, bars: {}, lowContrast: [] };
+  const fit = { texts: [], marks: [], notes: [], legend: null, markCount: {}, bars: {}, lowContrast: [], smallInBar: [] };
   const FIT_MAX_MARKS_PER_PANEL = 3000;
-  function fitReset() { fit.texts = []; fit.marks = []; fit.notes = []; fit.legend = null; fit.markCount = {}; fit.bars = {}; fit.lowContrast = []; }
+  function fitReset() { fit.texts = []; fit.marks = []; fit.notes = []; fit.legend = null; fit.markCount = {}; fit.bars = {}; fit.lowContrast = []; fit.smallInBar = []; }
 
   // Record text exactly as fillText draws it with the current font, alignment and baseline.
   function recText(role, pIdx, text, x, y, extra) {
@@ -3848,6 +3890,20 @@ __IGV_HTML__
         message: `${letter(pi)}: label printed on a bar can hardly be read: its colour ${w.ink} on the bar ${w.bar} has contrast ${cr.toFixed(1)} (under ${LOW_CONTRAST}) ("${w.text}"${g.n > 1 ? `; ${g.n} labels` : ""}).`,
       });
     }
+    // 7. a value left inside its bar whose digits are too small to read at this size
+    const smallBy = new Map();
+    for (const c of fit.smallInBar) {
+      const g = smallBy.get(c.panel) || { n: 0, worst: null };
+      g.n++; if (!g.worst || c.px < g.worst.px) g.worst = c;
+      smallBy.set(c.panel, g);
+    }
+    for (const [pi, g] of smallBy) {
+      const w = g.worst;
+      findings.push({
+        kind: "small-in-bar", panel: letter(pi), px: Math.round(w.px * 10) / 10, pairs: g.n, where: { x: w.x, y: w.y },
+        message: `${letter(pi)}: value printed inside a bar is too small to read at this size: its digits are ${w.px.toFixed(1)} px tall on screen (under ${MIN_BAR_DIGIT_PX}) and there was no clear spot beyond the bar end ("${w.text}"${g.n > 1 ? `; ${g.n} values` : ""}).`,
+      });
+    }
     for (const [pi, n] of Object.entries(fit.markCount)) {
       if (n > FIT_MAX_MARKS_PER_PANEL) fit.notes.push(`${letter(Number(pi))}: ${n} marks; only the first ${FIT_MAX_MARKS_PER_PANEL} were compared with labels.`);
     }
@@ -3863,7 +3919,9 @@ __IGV_HTML__
         const w = Math.min(t.x1, b.x1) - Math.max(t.x0, b.x0), h = Math.min(t.y1, b.y1) - Math.max(t.y0, b.y0);
         if (w > 0 && h > 0) cov += w * h;
       }
-      barCover += Math.min(1, cov / area);
+      // a value moved off its bar because it was too small counts as where the script put it,
+      // so a smaller drawing is never preferred for having moved values off their bars
+      barCover += t.offBar ? (t.cover0 || 0) : Math.min(1, cov / area);
       if (cov > 0.25 * area) { onBarsByPanel[t.panel] = (onBarsByPanel[t.panel] || 0) + 1; labelsOnBars++; }
     }
     const notes = fit.notes.slice();
@@ -4036,7 +4094,9 @@ __IGV_HTML__
             const rx = Math.min(px0, px1), ry = Math.min(py0, py1);
             const rw = Math.max(1, Math.abs(px1 - px0)), rh = Math.max(1, Math.abs(py1 - py0));
             const pb = fit.bars[pIdx] || (fit.bars[pIdx] = []);
-            if (pb.length < FIT_MAX_MARKS_PER_PANEL) pb.push({ x0: rx, x1: rx + rw, y0: ry, y1: ry + rh, fill: b.fill, alpha: b.alpha });
+            // a heat-map cell is drawn as a bar too; a value in a cell stays in its cell
+            const cell = !!l.color_scale || !!(b.meta && b.meta.x_category != null && b.meta.y_category != null);
+            if (pb.length < FIT_MAX_MARKS_PER_PANEL) pb.push({ x0: rx, x1: rx + rw, y0: ry, y1: ry + rh, fill: b.fill, alpha: b.alpha, cell });
             ctx.save();
             ctx.fillStyle = b.fill;
             ctx.globalAlpha = b.alpha;
@@ -4230,6 +4290,9 @@ __IGV_HTML__
         ctx.font = a.font;
         ctx.textBaseline = a.lines.length > 1 ? "middle" : a.baseline;
         const m = ctx.measureText(a.lines[0]);
+        // the height of a digit on the drawing: 0.716 of the font size in Arial and Helvetica
+        // (taken from the font size, not measured: browsers round glyph bounds to whole pixels)
+        a.digit = DIGIT_EM * fontPx;
         a.w = Math.max(...a.lines.map(ln => textW(ln, a.font)));
         if (a.lines.length > 1) {
           const hTot = a.lines.length * a.lh;
@@ -4245,6 +4308,8 @@ __IGV_HTML__
       if (FIX) {
         const nMoved = placeAnnotations(ann, pIdx, r);
         if (nMoved) fit.notes.push(`Panel ${p.letter}: ${nMoved} label${nMoved > 1 ? "s" : ""} inside the plot moved to clear other marks or labels.`);
+        const nOff = ann.filter(a => a.offBar).length;
+        if (nOff) fit.notes.push(`Panel ${p.letter}: ${nOff} value${nOff > 1 ? "s" : ""} too small to read inside ${nOff > 1 ? "their bars" : "its bar"} at this size ${nOff > 1 ? "were" : "was"} put just beyond the bar end.`);
       }
       for (const a of ann) {
         ctx.save();
@@ -4273,6 +4338,13 @@ __IGV_HTML__
             ink = contrastRatio(white, seen) >= contrastRatio(dark, seen) ? "#ffffff" : "#0f172a";
           }
         }
+        // a value moved off its bar: its own colour was chosen for that bar
+        if (a.offBar) ink = textColor;
+        // a value left inside its bar with digits too small to read at this size
+        if (onBar && under && !under.cell && a.digit * state.scale < MIN_BAR_DIGIT_PX) {
+          fit.smallInBar.push({ panel: pIdx, text: a.lines.join(" "), px: a.digit * state.scale,
+                                x: Math.round((bx.x0 + bx.x1) / 2), y: Math.round((bx.y0 + bx.y1) / 2) });
+        }
         // In either theme, a label on a bar whose colour, as drawn, hardly stands out
         // from that bar is reported (the light theme keeps the colour the script chose).
         if (seen && rgb01(ink)) {
@@ -4295,19 +4367,20 @@ __IGV_HTML__
             ctx.fillText(ln, 0, v);
             const extra = { clip: true, angle: -Math.PI / 2 };
             if (a.orig) extra.orig = a.orig;
+            if (a.offBar) { extra.offBar = true; extra.cover0 = a.cover0; }
             if (!one) extra.block = a;
             recText("annotation", pIdx, ln, x + v, y, extra);
           });
         } else if (a.lines.length === 1) {
           ctx.textBaseline = a.baseline;
           ctx.fillText(a.lines[0], x, y);
-          recText("annotation", pIdx, a.lines[0], x, y, a.orig ? { clip: true, orig: a.orig } : { clip: true });
+          recText("annotation", pIdx, a.lines[0], x, y, { clip: true, ...(a.orig ? { orig: a.orig } : {}), ...(a.offBar ? { offBar: true, cover0: a.cover0 } : {}) });
         } else {
           ctx.textBaseline = "middle";
           a.lines.forEach((ln, k) => {
             const ly = y - a.asc + (k + 0.5) * a.lh;
             ctx.fillText(ln, x, ly);
-            recText("annotation", pIdx, ln, x, ly, a.orig ? { clip: true, orig: a.orig, block: a } : { clip: true, block: a });
+            recText("annotation", pIdx, ln, x, ly, { clip: true, block: a, ...(a.orig ? { orig: a.orig } : {}), ...(a.offBar ? { offBar: true, cover0: a.cover0 } : {}) });
           });
         }
         ctx.restore();
