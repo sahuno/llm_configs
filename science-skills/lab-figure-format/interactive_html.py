@@ -3495,7 +3495,7 @@ __IGV_HTML__
       if (l.label && l.has_label !== false) {
         const raw = l.swatch || (l.color && l.color.hex) || (typeof l.color === "string" ? l.color : "") || l.fill
           || (l.bars && l.bars[0] && l.bars[0].fill) || "#0072b2";
-        add({ label: String(l.label), color: hexNorm(raw), kind: l.type === "line" ? "line" : (l.type === "scatter" ? "point" : "box"), toggle: true });
+        add({ label: String(l.label), color: hexNorm(raw), kind: l.type === "line" ? ((l.ls && l.ls !== "solid") ? "dash" : "line") : (l.type === "scatter" ? "point" : "box"), toggle: true });
       }
       const cats = paletteCategory(l);
       if (cats) cats.forEach(add);
@@ -4137,7 +4137,19 @@ __IGV_HTML__
       for (const a of ann) {
         ctx.save();
         ctx.font = a.font;
-        ctx.fillStyle = state.theme === "dark" ? textColor : a.t.color;
+        // In the dark theme labels take the theme's text colour, except a label printed
+        // on a bar: its own colour was chosen to be read on that bar, which keeps its fill.
+        let ink = a.t.color;
+        if (state.theme === "dark") {
+          const bx = annBox(a, a.dx, a.dy);
+          let cov = 0;
+          for (const b of (fit.bars[pIdx] || [])) {
+            const w = Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0), h = Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0);
+            if (w > 0 && h > 0) cov += w * h;
+          }
+          if (cov < 0.5 * (bx.x1 - bx.x0) * (bx.y1 - bx.y0)) ink = textColor;
+        }
+        ctx.fillStyle = ink;
         ctx.globalAlpha = a.t.alpha;
         ctx.textAlign = a.align;
         const x = a.px + a.dx, y = a.py + a.dy;

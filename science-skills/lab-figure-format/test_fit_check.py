@@ -605,3 +605,23 @@ cat("BAD:", bad, "\\n")
     assert len(ramp["ramp"]) >= 8 and float(ramp["vmin"]) < float(ramp["vmax"])
     assert any(t.get("angle") == 90 for t in panel["texts"]), panel["texts"]
     assert any(l.get("color_scale") == "continuous" for l in panel["layers"])
+
+
+@needs_browser
+def test_a_dark_label_printed_on_a_light_bar_stays_dark_in_the_dark_theme(tmp_path):
+    scene = demo_scene()
+    panel = _bar_panel(0)
+    panel.update({"letter": "A", "id": "panel_0", "bbox": [0.1, 0.12, 0.8, 0.76], "ylim": [0, 300]})
+    for layer in panel["layers"]:
+        for bar in layer["bars"]:
+            bar["fill"] = "#e2e8f0"                      # every bar pale
+    label = {"coord": "data", "size": 9, "alpha": 1, "italic": False, "bold": True, "ha": "right", "va": "middle", "angle": 90}
+    panel["texts"] = [{**label, "text": "88.8 made-up", "x": 1.0, "y": 96.0, "color": "#111111"},     # inside the bar
+                      {**label, "text": "77.7 made-up", "x": 2.0, "y": 250.0, "color": "#111111"}]    # above the bar
+    scene["panels"] = [panel]
+    rep = _measure(scene, themes=("dark",), export_dir=tmp_path)[0]
+    img = plt.imread(rep["export_png"])
+    boxes = sorted(rep["label_boxes"], key=lambda b: b["x0"])
+    crop = lambda b: img[int(2 * b["y0"]):int(2 * b["y1"]) + 1, int(2 * b["x0"]):int(2 * b["x1"]) + 1]
+    assert _has_colour(crop(boxes[0]), "#111111", tol=0.08)          # on the pale bar: still dark
+    assert not _has_colour(crop(boxes[1]), "#111111", tol=0.08)      # off the bar: the theme's light text
