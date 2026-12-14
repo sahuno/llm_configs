@@ -248,7 +248,8 @@ DOM-per-dot SVG wrappers:
 - **A frame narrower than 860 px:** the figure is first laid out at the frame's
   own width. If its labels do not fit there, it is laid out on a wider drawing
   (the narrowest of 660, 720, 760, 800, 830, 860 px where nothing overlaps or
-  is cut) and the whole drawing is shown smaller, as a picture would be.
+  is cut, no note is pushed onto a bar, and values in neighbouring cells do
+  not run together) and the whole drawing is shown smaller, as a picture would be.
   Clicking, zooming, the legend and the panel buttons work as before. The
   drawing is never shown below 65 % (the viewer's 10 px text stays 6.5 px, about
   5 pt, on screen); in a frame narrower than about 560 px a busy figure can

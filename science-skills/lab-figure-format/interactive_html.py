@@ -2849,6 +2849,7 @@ __IGV_HTML__
     btn.title = isMax ? "Restore multi-panel view (Esc)" : `Expand Panel ${panel.letter}`;
     btn.style.left = `${(panel.rect.x + panel.rect.w) * state.scale - 26}px`;
     btn.style.top = `${Math.max(2, panel.rect.y * state.scale - 24)}px`;
+    if (state.scale < 1) { btn.style.transformOrigin = "100% 100%"; btn.style.transform = `scale(${Math.max(0.7, state.scale)})`; }
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       state.maximizedPanelIdx = isMax ? null : idx;
@@ -3716,6 +3717,21 @@ __IGV_HTML__
       });
     }
 
+    // Labels side by side with less than 3 px between them (values in neighbouring
+    // heat-map cells that read as one string). Counted, not judged: relayout()
+    // uses the count to prefer a drawing width where they stand apart.
+    let tight = 0;
+    const annT = texts.filter(t => t.role === "annotation");
+    if (annT.length <= 400) {
+      for (let i = 0; i < annT.length; i++) for (let j = i + 1; j < annT.length; j++) {
+        const a = annT[i], b = annT[j];
+        if (a.panel !== b.panel) continue;
+        const vo = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        if (vo < 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0)) continue;
+        const gap = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
+        if (gap < 3 && gap > -4) tight++;
+      }
+    }
     // The drawing is shown smaller in a narrow frame; relayout() never lets the
     // viewer's own 10 px text fall under MIN_TEXT_PX on screen. Reported, not judged.
     const sized = texts.filter(t => t.fpx > 0 && String(t.text).trim());
@@ -3792,7 +3808,7 @@ __IGV_HTML__
       scale: Math.round(state.scale * 1000) / 1000, min_text_px: Math.round(minPx * 10) / 10,
       panels: visiblePanels().map(([i, p]) => ({ letter: p.letter, rect: p.rect })),
       texts: texts.length, marks: fit.marks.length, legend: fit.legend ? fit.legend.summary : [],
-      findings, counts: byKind, notes, labels_on_bars: labelsOnBars, label_bar_cover: Math.round(barCover * 100) / 100, fixes: FIX,
+      findings, counts: byKind, notes, labels_on_bars: labelsOnBars, label_bar_cover: Math.round(barCover * 100) / 100, tight_labels: tight, fixes: FIX,
       label_boxes: texts.filter(t => t.role === "annotation").slice(0, 500)
         .map(t => ({ panel: letter(t.panel), text: t.text, x0: Math.round(t.x0), y0: Math.round(t.y0), x1: Math.round(t.x1), y1: Math.round(t.y1) })),
     };
@@ -4174,7 +4190,7 @@ __IGV_HTML__
             const w = Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0), h = Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0);
             if (w > 0 && h > 0) cov += w * h;
           }
-          if (cov < 0.5 * (bx.x1 - bx.x0) * (bx.y1 - bx.y0)) ink = textColor;
+          if (cov < 0.35 * (bx.x1 - bx.x0) * (bx.y1 - bx.y0)) ink = textColor;   // a label taller than its thin bar is still on it
         }
         ctx.fillStyle = ink;
         ctx.globalAlpha = a.t.alpha;
@@ -5473,21 +5489,22 @@ __IGV_HTML__
         let cands = [sw, 660, 720, 760, 800, 830, DESIGN_W].filter(d => d >= sw && d <= maxD);
         if (!cands.includes(maxD)) cands.push(maxD);
         if ((SCENE.total_points || 0) > 50000) cands = [sw, maxD];      // each trial draws the figure once
-        // A width passes when nothing overlaps or is cut, and labels do not lie
-        // further on bars than at the widest drawing (a note pushed onto a bar is
-        // not a finding, but it is not what the author composed either).
+        // A width passes when nothing overlaps or is cut, labels do not lie further
+        // on bars than at the widest drawing (a note pushed onto a bar is not a
+        // finding, but it is not what the author composed either), and no more
+        // labels stand closer than 3 px side by side than at the widest drawing.
         const trial = (d) => {
           setDrawingWidth(d);
           computePanelRects();
           const rep = fitReport();
-          return { n: rep.findings.filter(f => f.kind !== "no-legend").length, onBars: rep.label_bar_cover };
+          return { n: rep.findings.filter(f => f.kind !== "no-legend").length, onBars: rep.label_bar_cover, tight: rep.tight_labels };
         };
         const ref = trial(maxD);
         let best = { d: maxD, score: ref.n };
         for (const d of cands) {
           if (d === maxD) continue;
           const t = trial(d);
-          const score = t.n + (t.onBars > ref.onBars + 0.15 ? 1 : 0);
+          const score = t.n + (t.onBars > ref.onBars + 0.15 ? 1 : 0) + (t.tight > ref.tight ? 1 : 0);
           if (score < best.score || (score === best.score && d < best.d)) best = { d, score };
           if (!score) break;
         }
