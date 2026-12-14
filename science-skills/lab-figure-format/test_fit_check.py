@@ -695,3 +695,59 @@ def test_the_drawing_is_never_shown_so_small_that_text_cannot_be_read():
     rep = _measure(demo_scene(), sizes=((300, 720),))[0]
     assert 0.65 - 1e-6 <= rep["scale"] < 1 and rep["min_text_px"] >= 6.5
     assert rep["findings"], "a six-panel figure cannot fit a 300 px frame"
+
+
+# ---- a short frame: a moved label must stay beside the point it names -------
+
+def _labelled_scatter(seed=44, n_labels=5):
+    """Made-up scatter: 26 points, the highest few named by a label with a short leader line."""
+    rng = np.random.default_rng(seed)
+    x = rng.uniform(1, 18, 26)
+    y = 0.74 + 0.08 * rng.beta(2, 2, 26)
+    layers, texts = [], []
+    for k, i in enumerate(np.argsort(-y)[:n_labels]):
+        side = 1 if k % 2 == 0 else -1
+        ax, ay = x[i] - side * 0.1, y[i] + 0.006
+        layers.append({"type": "line", "id": f"l{k}", "label": "", "has_label": False, "color": "#94a3b8", "alpha": 0.85, "lw": 0.8,
+                       "ls": "solid", "marker": "none", "ms": 0, "n": 2, "x": IH._pack_float32(np.array([x[i], ax]), False),
+                       "y": IH._pack_float32(np.array([y[i], ay]), False), "label_col": None, "link_keys": [], "meta": {}})
+        texts.append({"text": f"made-up preset {k} (b{20 + 4 * k})", "x": float(ax), "y": float(ay), "coord": "data", "size": 6.9,
+                      "color": "#1e293b", "alpha": 1, "italic": False, "bold": True, "ha": "right" if side > 0 else "left", "va": "middle"})
+    layers.append({"type": "scatter", "id": "pts", "label": "Points", "has_label": False, "swatch": "#4c78a8", "hollow": False, "n": 26,
+                   "x": IH._pack_float32(x, False), "y": IH._pack_float32(y, False), "color": {"mode": "single", "color": "#4c78a8", "alpha": 0.9},
+                   "radius": {"mode": "single", "r": 4.0}, "label_col": None, "link_keys": [], "meta": {}})
+    scene = demo_scene()
+    scene.update({"stem": "made_up_labelled_scatter", "figsize_in": [13.5, 5.6], "total_points": 26})
+    scene["panels"] = [{
+        "id": "panel_0", "letter": "A", "title": "Made-up trade-off between two scores", "xlabel": "Made-up score one",
+        "ylabel": "Made-up score two", "bbox": [0.54, 0.08, 0.40, 0.84], "xlim": [0.5, 18.5], "ylim": [0.735, 0.83],
+        "xscale": "linear", "yscale": "linear", "xticks": None, "yticks": None, "sharex": None, "sharey": None,
+        "xgrid": True, "ygrid": True, "layers": layers, "reflines": [], "texts": texts}]
+    return scene
+
+
+def _old_label_placement(html):
+    """The same figure with the placement used before 2026-12-14: a moved label could end up anywhere clear."""
+    i = html.index("        // right beside the label's own mark, on each side and at each corner")
+    j = html.index("        const g0 = ownB ? boxGap(b0, ownB) : 0, reach = farReach(b0);")
+    old = html[:i] + "        const ownB = null;\n" + html[j:]
+    limit = "            if (ownB && !(dx === ex && dy === ey && (ex || ey)) && boxGap(cb, ownB) > g0 + reach) continue;\n"
+    score = 'f.kind !== "no-legend" && f.kind !== "low-contrast").length'
+    assert old.count(limit) == 1 and old.count(score) == 1
+    return old.replace(limit, "").replace(score, 'f.kind !== "no-legend" && f.kind !== "low-contrast" && f.kind !== "label-far").length')
+
+
+@needs_browser
+def test_in_a_short_frame_a_moved_label_stays_beside_its_point_and_a_drifted_one_is_reported():
+    html = IH.render_scene_html(_labelled_scatter())
+    frame = ((600, 440),)                       # a short frame, as with a side drawer open on a laptop
+    old = FC.check_figures({"old": _old_label_placement(html)}, sizes=frame, themes=("light",))[0]
+    new = FC.check_figures({"new": html}, sizes=frame, themes=("light",))[0]
+    # the old placement moved a label clear of the others but far from its point: the check catches it
+    far = [f for f in old["findings"] if f["kind"] == "label-far"]
+    assert far and "made-up preset" in far[0]["message"] and far[0]["px"] > 12, old["findings"]
+    # the viewer now keeps every moved label beside its point, and nothing else is left to report
+    assert new["findings"] == [], new["findings"]
+    assert any("moved to clear" in n for n in new["notes"]), new["notes"]
+    # in the normal frame nothing changes: no label needed to move far there
+    assert _measure(_labelled_scatter())[0]["findings"] == []

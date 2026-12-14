@@ -3344,6 +3344,9 @@ __IGV_HTML__
     const l = a.align === "right" ? x - a.w : (a.align === "center" ? x - a.w / 2 : x);
     return { x0: l, x1: l + a.w, y0: y - a.asc, y1: y + a.desc };
   }
+  // A moved label must stay beside the mark it names: it may end up at most this much
+  // further from that mark than where the script put it (1.5 lines, at least 12 px).
+  function farReach(bx) { return Math.max(12, 1.5 * Math.min(bx.x1 - bx.x0, bx.y1 - bx.y0)); }
   function placeAnnotations(ann, pIdx, r) {
     const marks = fit.marks.filter(mk => mk.panel === pIdx);
     if (!ann.length || ann.length > 300 || ann.length * (marks.length + ann.length) > 250000) return 0;
@@ -3360,10 +3363,11 @@ __IGV_HTML__
       return area;
     };
     let moved = 0;
-    const clashes = (a, bx, strict) => {
+    const clashes = (a, bx, strict, marksOk) => {
       const obs = [];
       if (bx.x0 < r.x - TOL || bx.x1 > r.x + r.w + TOL || bx.y0 < r.y - TOL || bx.y1 > r.y + r.h + TOL) obs.push(null);
       for (const mk of marks) {
+        if (marksOk) break;
         if (!strict && mk === a.own) continue;
         if (markDepth(mk, bx) > TOL) obs.push(markBox(mk));
       }
@@ -3392,6 +3396,16 @@ __IGV_HTML__
         if (rowMarks.length) {
           cands.push([Math.min(...rowMarks.map(m => m.x0)) - 6 - b0.x1, 0], [Math.max(...rowMarks.map(m => m.x1)) + 6 - b0.x0, 0]);
         }
+        // right beside the label's own mark, on each side and at each corner
+        const ownB = a.own ? markBox(a.own) : null;
+        if (ownB) {
+          const w = b0.x1 - b0.x0, h = b0.y1 - b0.y0, cx = (ownB.x0 + ownB.x1) / 2, cy = (ownB.y0 + ownB.y1) / 2;
+          for (const [tx, ty] of [[ownB.x1 + 3, cy - h / 2], [ownB.x0 - 3 - w, cy - h / 2], [cx - w / 2, ownB.y0 - 3 - h], [cx - w / 2, ownB.y1 + 3],
+                                  [ownB.x1 + 2, ownB.y0 - 2 - h], [ownB.x0 - 2 - w, ownB.y0 - 2 - h], [ownB.x1 + 2, ownB.y1 + 2], [ownB.x0 - 2 - w, ownB.y1 + 2]]) {
+            cands.push([tx - b0.x0, ty - b0.y0]);
+          }
+        }
+        const g0 = ownB ? boxGap(b0, ownB) : 0, reach = farReach(b0);
         const bh = b0.y1 - b0.y0 + 3;
         for (const [dx, dy] of cands.slice()) cands.push([dx, dy - bh], [dx, dy + bh], [dx, dy - 2 * bh], [dx, dy + 2 * bh]);
         cands.push([0, -bh], [0, bh], [0, -2 * bh], [0, 2 * bh]);
@@ -3399,8 +3413,14 @@ __IGV_HTML__
         const bar0 = (ex || ey) ? Infinity : onBars(b0) + 4;
         // a label centred on a reference line names that line and may step beside it
         const onRefline = marks.some(mk => mk.kind === "refline" && markDepth(mk, b0) > TOL);
+        // Last resort, only for a label that is cut off or printed over another label:
+        // the nearest spot beside its own mark that is clear of text and of the panel
+        // edge, even if a point or line of another item runs under it.
+        const mustMove = obs.some(o => o === null || placed.includes(o));
         let best = null;
-        for (const strict of [true, false]) {
+        for (const mode of ["strict", "loose", "marks"]) {
+          if (mode === "marks" && !(mustMove && ownB)) break;
+          const strict = mode === "strict";
           for (const [dx, dy] of cands) {
             const cb = annBox(a, dx, dy);
             // a label centred on its mark (a value over a bar) may not slide sideways
@@ -3408,7 +3428,10 @@ __IGV_HTML__
             if (a.align === "center" && Math.abs(dx) > a.w / 2 && !(ex || ey) && !onRefline) continue;
             // an upright label stands over its own bar or point: it may move up or down, not sideways
             if (a.rot && Math.abs(dx) > 1 && !ex) continue;
-            if (clashes(a, cb, strict).length || onBars(cb) > bar0) continue;
+            // never so far from its own mark that the reader cannot tell what it names
+            // (only the plain move back inside the panel edge is exempt)
+            if (ownB && !(dx === ex && dy === ey && (ex || ey)) && boxGap(cb, ownB) > g0 + reach) continue;
+            if (clashes(a, cb, strict, mode === "marks").length || onBars(cb) > bar0) continue;
             const d = Math.abs(dx) + Math.abs(dy) * 1.5;
             if (!best || d < best.d) best = { dx, dy, d };
           }
@@ -3765,6 +3788,24 @@ __IGV_HTML__
         g.n.add(t); if (d > g.worst) { g.worst = d; g.t = t; }
         over.set(key, g);
       }
+    }
+    // 4b. a label moved so far that it no longer sits beside the mark it names
+    const farSeen = new Set();
+    for (const t of texts) {
+      if (t.role !== "annotation" || !t.orig) continue;
+      const blk = t.block || null;
+      if (farSeen.has(blk || t)) continue;
+      farSeen.add(blk || t);
+      const own = ownerMark(t, fit.marks.filter(mk => mk.panel === t.panel));   // nearest to where the script put it
+      if (!own) continue;
+      const ob = markBox(own), now = blk ? annBox(blk, blk.dx, blk.dy) : t;
+      const g0 = boxGap(t.orig, ob), g1 = boxGap(now, ob);
+      if (g1 <= g0 + farReach(t.orig)) continue;
+      findings.push({
+        kind: "label-far", panel: letter(t.panel), px: Math.round(g1 - g0), pairs: 1,
+        where: { x: Math.round((now.x0 + now.x1) / 2), y: Math.round((now.y0 + now.y1) / 2) },
+        message: `${letter(t.panel)}: label inside the plot was moved ${Math.round(g1 - g0)} px further from the mark it names ("${blk ? blk.lines.join(" ") : t.text}"); a reader may not tie the two together.`,
+      });
     }
     const MARK_WORD = { refline: "a reference line", line: "a line of another item", point: "a point of another item" };
     for (const g of over.values()) {

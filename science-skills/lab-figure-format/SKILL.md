@@ -301,6 +301,7 @@ position and the size in pixels:
 | `cut-short` | text was shortened with "…" (by the viewer, or already when the figure was made) |
 | `label-over-mark` | a label crosses a reference line or a line or point of another item |
 | `no-legend` | a panel uses several colours and the picture does not name them |
+| `label-far` | a label inside the plot was moved so far that it no longer sits beside the mark it names (more than 1.5 lines, at least 12 px, further than where the script put it) |
 | `low-contrast` | a label printed on a bar or cell has a colour that hardly stands out from it (contrast under 3, measured on the colour actually drawn, light and dark) |
 
 Exit status: `0` no findings, `1` findings, `2` a figure could not be measured
@@ -310,7 +311,9 @@ own PNG export, which is the picture to hand to layer B.
 
 Each report also carries notes that are not findings: which labels the viewer
 moved, which tick labels it thinned, and how many labels are printed on a bar
-or cell (a moved label is not put further onto a bar than it already was, unless it would otherwise be cut off at the panel edge).
+or cell (a moved label is not put further onto a bar than it already was, unless it would otherwise be cut off at the panel edge;
+and it stays beside the mark it names: if no clear spot is that close, it stays where the script put it and the overlap is reported,
+or, when it was cut off or printed over another label, it goes to the nearest spot beside its mark that is clear of text, even over another point).
 
 What it does not flag, by design: greys on unnamed layers (error bars, single
 data points over bars), bars whose colour only repeats their own axis position,
