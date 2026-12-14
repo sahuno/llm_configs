@@ -3425,9 +3425,9 @@ __IGV_HTML__
   // Every piece of text and every small mark is recorded while it is drawn, so
   // fitReport() can say which labels overlap, leave the figure, were cut short
   // or sit on a mark they do not belong to. Nothing here changes the drawing.
-  const fit = { texts: [], marks: [], notes: [], legend: null, markCount: {}, bars: {} };
+  const fit = { texts: [], marks: [], notes: [], legend: null, markCount: {}, bars: {}, lowContrast: [] };
   const FIT_MAX_MARKS_PER_PANEL = 3000;
-  function fitReset() { fit.texts = []; fit.marks = []; fit.notes = []; fit.legend = null; fit.markCount = {}; fit.bars = {}; }
+  function fitReset() { fit.texts = []; fit.marks = []; fit.notes = []; fit.legend = null; fit.markCount = {}; fit.bars = {}; fit.lowContrast = []; }
 
   // Record text exactly as fillText draws it with the current font, alignment and baseline.
   function recText(role, pIdx, text, x, y, extra) {
@@ -3462,6 +3462,19 @@ __IGV_HTML__
     if (/^#[0-9a-f]{3}$/.test(h)) h = "#" + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
     return /^#[0-9a-f]{6}/.test(h) ? h.slice(0, 7) : h;
   }
+  // Colour contrast as WCAG defines it (1 = none, 21 = black on white). Under 3 a
+  // label on a bar is hard to read; the fit check reports it as "low-contrast".
+  const LOW_CONTRAST = 3;
+  const NAMED_RGB = { white: "#ffffff", black: "#000000" };
+  function rgb01(c) {
+    const h = hexNorm(NAMED_RGB[String(c || "").trim().toLowerCase()] || c);
+    return /^#[0-9a-f]{6}$/.test(h) ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255) : null;
+  }
+  function relLum(v) {
+    const q = v.map(u => (u <= 0.03928 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4)));
+    return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2];
+  }
+  function contrastRatio(a, b) { const la = relLum(a), lb = relLum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); }
   function isNeutral(hex) {
     if (!/^#[0-9a-f]{6}$/.test(hex)) return false;
     const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
@@ -3777,6 +3790,21 @@ __IGV_HTML__
           + (named || have.size ? "." : (cols.size > 12
             ? "; this looks like a colour scale, which needs a colour bar, and the figure data carries none."
             : "; the figure data names no series for them, so the figure script must name them.")),
+      });
+    }
+    // 6. a label printed on a bar or cell in a colour that hardly stands out from it
+    //    (contrast under 3, measured on the colour actually drawn, in either theme)
+    const lowBy = new Map();
+    for (const c of fit.lowContrast) {
+      const g = lowBy.get(c.panel) || { n: 0, worst: null };
+      g.n++; if (!g.worst || c.contrast < g.worst.contrast) g.worst = c;
+      lowBy.set(c.panel, g);
+    }
+    for (const [pi, g] of lowBy) {
+      const w = g.worst, cr = Math.round(w.contrast * 10) / 10;
+      findings.push({
+        kind: "low-contrast", panel: letter(pi), px: 0, pairs: g.n, where: { x: w.x, y: w.y }, contrast: cr,
+        message: `${letter(pi)}: label printed on a bar can hardly be read: its colour ${w.ink} on the bar ${w.bar} has contrast ${cr.toFixed(1)} (under ${LOW_CONTRAST}) ("${w.text}"${g.n > 1 ? `; ${g.n} labels` : ""}).`,
       });
     }
     for (const [pi, n] of Object.entries(fit.markCount)) {
@@ -4183,31 +4211,33 @@ __IGV_HTML__
         // In the dark theme labels take the theme's text colour, except a label printed
         // on a bar: its own colour was chosen to be read on that bar, which keeps its fill.
         let ink = a.t.color;
+        const bx = annBox(a, a.dx, a.dy);
+        let cov = 0, under = null, most = 0;
+        for (const b of (fit.bars[pIdx] || [])) {
+          const w = Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0), h = Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0);
+          if (w > 0 && h > 0) { cov += w * h; if (w * h > most) { most = w * h; under = b; } }
+        }
+        const onBar = cov >= 0.35 * (bx.x1 - bx.x0) * (bx.y1 - bx.y0);   // a label taller than its thin bar is still on it
+        // The bar as the reader sees it: see-through bars are blended with the background.
+        const bg = rgb01(themeColor("--canvas-bg")), bar = onBar && under && under.fill ? rgb01(under.fill) : null;
+        const al = bar && Number.isFinite(under.alpha) ? under.alpha : 1;
+        const seen = bar && bg ? bar.map((u, i) => u * al + bg[i] * (1 - al)) : null;
         if (state.theme === "dark") {
-          const bx = annBox(a, a.dx, a.dy);
-          let cov = 0, under = null, most = 0;
-          for (const b of (fit.bars[pIdx] || [])) {
-            const w = Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0), h = Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0);
-            if (w > 0 && h > 0) { cov += w * h; if (w * h > most) { most = w * h; under = b; } }
-          }
-          if (cov < 0.35 * (bx.x1 - bx.x0) * (bx.y1 - bx.y0)) ink = textColor;   // a label taller than its thin bar is still on it
-          else if (under && under.fill) {
+          if (!onBar) ink = textColor;
+          else if (seen && rgb01(ink) && contrastRatio(rgb01(ink), seen) < LOW_CONTRAST) {
             // The bar is see-through over the dark background, so it is darker than in
             // the light theme: when the label's own colour no longer stands out from
             // it (contrast under 3), white or near-black is used, whichever reads better.
-            const rgb = (c) => { const h = hexNorm(c); return /^#[0-9a-f]{6}$/.test(h) ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255) : null; };
-            const lum = (v) => { const q = v.map(u => (u <= 0.03928 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4))); return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2]; };
-            const con = (a2, b2) => { const la = lum(a2), lb = lum(b2); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
-            const bg = rgb(themeColor("--canvas-bg")), bar = rgb(under.fill), own = rgb(ink);
-            if (bg && bar && own) {
-              const al = Number.isFinite(under.alpha) ? under.alpha : 1;
-              const seen = bar.map((u, i) => u * al + bg[i] * (1 - al));
-              if (con(own, seen) < 3) {
-                const white = [1, 1, 1], dark = rgb("#0f172a");
-                ink = con(white, seen) >= con(dark, seen) ? "#ffffff" : "#0f172a";
-              }
-            }
+            const white = [1, 1, 1], dark = rgb01("#0f172a");
+            ink = contrastRatio(white, seen) >= contrastRatio(dark, seen) ? "#ffffff" : "#0f172a";
           }
+        }
+        // In either theme, a label on a bar whose colour, as drawn, hardly stands out
+        // from that bar is reported (the light theme keeps the colour the script chose).
+        if (seen && rgb01(ink)) {
+          const c = contrastRatio(rgb01(ink), seen);
+          if (c < LOW_CONTRAST) fit.lowContrast.push({ panel: pIdx, text: a.lines.join(" "), contrast: c, ink: hexNorm(ink), bar: hexNorm(under.fill),
+                                                       x: Math.round((bx.x0 + bx.x1) / 2), y: Math.round((bx.y0 + bx.y1) / 2) });
         }
         ctx.fillStyle = ink;
         ctx.globalAlpha = a.t.alpha;
@@ -5514,7 +5544,8 @@ __IGV_HTML__
           setDrawingWidth(d);
           computePanelRects();
           const rep = fitReport();
-          return { n: rep.findings.filter(f => f.kind !== "no-legend").length, onBars: rep.label_bar_cover, tight: rep.tight_labels };
+          // colour findings do not depend on the drawing width, so they do not steer it
+          return { n: rep.findings.filter(f => f.kind !== "no-legend" && f.kind !== "low-contrast").length, onBars: rep.label_bar_cover, tight: rep.tight_labels };
         };
         const ref = trial(maxD);
         let best = { d: maxD, score: ref.n };

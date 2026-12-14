@@ -301,6 +301,7 @@ position and the size in pixels:
 | `cut-short` | text was shortened with "…" (by the viewer, or already when the figure was made) |
 | `label-over-mark` | a label crosses a reference line or a line or point of another item |
 | `no-legend` | a panel uses several colours and the picture does not name them |
+| `low-contrast` | a label printed on a bar or cell has a colour that hardly stands out from it (contrast under 3, measured on the colour actually drawn, light and dark) |
 
 Exit status: `0` no findings, `1` findings, `2` a figure could not be measured
 (made with older code: re-make it), `3` **not checked** because no browser is
@@ -313,7 +314,10 @@ or cell (a moved label is not put further onto a bar than it already was, unless
 
 What it does not flag, by design: greys on unnamed layers (error bars, single
 data points over bars), bars whose colour only repeats their own axis position,
-and text over bars or heat-map cells (labels are often put there on purpose).
+and the placement of text over bars or heat-map cells (labels are often put there on purpose;
+only their colour is judged, by `low-contrast`). In the dark theme the viewer already switches a
+label on a bar to white or near-black when its own colour has contrast under 3; in the light theme it
+keeps the colour the script chose, as the PNG and PDF do, so the fix belongs in the script.
 
 A figure made before this check can be re-made without re-running its script;
 its stored data is reused unchanged and the input file is never overwritten:

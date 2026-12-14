@@ -627,6 +627,30 @@ def test_a_dark_label_printed_on_a_light_bar_stays_dark_in_the_dark_theme(tmp_pa
     assert not _has_colour(crop(boxes[1]), "#111111", tol=0.08)      # off the bar: the theme's light text
 
 
+@needs_browser
+def test_a_label_that_cannot_be_read_on_its_bar_is_reported_in_either_theme():
+    scene = demo_scene()
+    panel = _bar_panel(0)
+    panel.update({"letter": "A", "id": "panel_0", "bbox": [0.1, 0.12, 0.8, 0.76], "ylim": [0, 300]})
+    for layer in panel["layers"]:
+        for bar in layer["bars"]:
+            bar["fill"] = "#e69f00"                      # every bar amber
+    label = {"coord": "data", "size": 9, "alpha": 1, "italic": False, "bold": True, "ha": "right", "va": "middle", "angle": 90}
+    panel["texts"] = [{**label, "text": "0.81 made-up", "x": 1.0, "y": 96.0, "color": "#ffffff"},     # white on amber: contrast about 2
+                      {**label, "text": "0.73 made-up", "x": 2.0, "y": 96.0, "color": "#0f172a"},     # dark on amber: reads well
+                      {**label, "text": "0.66 made-up", "x": 2.0, "y": 250.0, "color": "#ffffff"}]    # not on a bar: not this check
+    scene["panels"] = [panel]
+    reps = {r["theme"]: r for r in _measure(scene, themes=("light", "dark"))}
+    low = [f for f in reps["light"]["findings"] if f["kind"] == "low-contrast"]
+    assert len(low) == 1 and low[0]["pairs"] == 1 and "0.81 made-up" in low[0]["message"], reps["light"]["findings"]
+    assert low[0]["contrast"] < 3 and low[0]["panel"] == "Panel A"
+    # in the dark theme the viewer already draws that label in a colour that reads, so nothing is left to report
+    assert "low-contrast" not in _kinds(reps["dark"]), reps["dark"]["findings"]
+    # a label that reads on its bar is never reported, in either theme
+    for r in reps.values():
+        assert not any("0.73 made-up" in f["message"] for f in r["findings"]), r["findings"]
+
+
 # ---- a frame narrower than the figure was composed for ----------------------
 
 _JS_CLICK = """

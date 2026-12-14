@@ -48,7 +48,7 @@ LOG = logging.getLogger("fit_check")
 # 860 x 720 is the frame a one-file manuscript gives a figure; 420 is a phone.
 DEFAULT_SIZES = ((860, 720), (420, 720))
 DEFAULT_THEMES = ("light", "dark")
-FINDING_KINDS = ("text-overlap", "figure-edge", "panel-edge", "cut-short", "label-over-mark", "no-legend")
+FINDING_KINDS = ("text-overlap", "figure-edge", "panel-edge", "cut-short", "label-over-mark", "no-legend", "low-contrast")
 
 
 class BrowserUnavailable(RuntimeError):
