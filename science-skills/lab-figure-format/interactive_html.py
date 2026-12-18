@@ -363,6 +363,46 @@ def _normalize_linestyle(ls) -> str:
     return "solid"
 
 
+def _extract_legend_entries(legend) -> list[dict[str, str]]:
+    """Read the entries of a Matplotlib legend: its own words and colours.
+
+    Parameters: ``legend`` -- a ``matplotlib.legend.Legend`` or None.
+    Returns: ``[{"label", "color", "kind"}]`` with kind ``box``, ``line`` or ``point``.
+
+    Example::
+
+        _extract_legend_entries(ax.get_legend())   # [{"label": "treated", "color": "#0072b2", "kind": "line"}]
+    """
+    if legend is None:
+        return []
+    handles = getattr(legend, "legend_handles", None) or getattr(legend, "legendHandles", None) or []
+    out: list[dict[str, str]] = []
+    for handle, text in zip(handles, legend.get_texts()):
+        label = _mathtext_to_unicode(text.get_text().strip())
+        if not label:
+            continue
+        colour, kind = None, "box"
+        try:
+            from matplotlib.collections import Collection
+            from matplotlib.lines import Line2D
+            from matplotlib.patches import Patch
+            if isinstance(handle, Line2D):
+                drawn_line = str(handle.get_linestyle()) not in ("None", "none", "", " ")
+                kind = "line" if drawn_line else "point"
+                colour = _color_to_hex(handle.get_color() if drawn_line else handle.get_markerfacecolor())[0]
+            elif isinstance(handle, Patch):
+                colour = _rgba_to_hex(handle.get_facecolor())[0]
+            elif isinstance(handle, Collection):
+                fc = np.atleast_2d(np.asarray(handle.get_facecolor(), dtype=float))
+                if fc.size:
+                    colour, kind = _rgba_to_hex(fc[0])[0], "point"
+        except Exception:
+            colour = None
+        if colour:
+            out.append({"label": label, "color": colour, "kind": kind})
+    return out
+
+
 def _is_colorbar_axes(ax) -> bool:
     if getattr(ax, "_colorbar", None) is not None:
         return True
@@ -691,6 +731,11 @@ def extract_figure_scene(
                 "ha": txt.get_ha(),
                 "va": txt.get_va(),
             }
+            try:
+                if abs(float(txt.get_rotation()) % 360.0 - 90.0) < 1.0:
+                    item["angle"] = 90
+            except Exception:
+                pass
             if isinstance(txt, Annotation):
                 try:
                     ax_x, ax_y = txt.xy
@@ -1107,6 +1152,7 @@ def extract_figure_scene(
             "layers": layers,
             "reflines": reflines,
             "texts": texts_out,
+            "legend": _extract_legend_entries(ax.get_legend()),
         })
 
     colorbars = [cb for cb in (_extract_colorbar_spec(ax) for ax in cbar_axes) if cb is not None]
@@ -1138,6 +1184,7 @@ def extract_figure_scene(
         "lineage": lineage,
         "entities": _collect_entity_preview(panels),
         "metadata": metadata or {},
+        "legend": [e for lg in getattr(fig, "legends", []) for e in _extract_legend_entries(lg)],
         "panels": panels,
         "colorbars": colorbars,
     }
@@ -1988,6 +2035,7 @@ __IGV_HTML__
     colorbars: SCENE.colorbars || [],
     activePanelIdx: 0,
     maximizedPanelIdx: null,
+    scale: 1, stageW: 0, stageH: 0, drawingMemo: null,
     mode: "pan", // "pan" | "box" | "brush"
     theme: "light",
     hiddenSeries: new Set(),
@@ -2000,6 +2048,7 @@ __IGV_HTML__
     linkedTokens: [],
     linkedSource: "",
     linkedMatches: [], // [{panelIdx, kind, layerIdx, idx, axis}]
+    markPanel: null,   // panel index a host page asked to single out, or null
     brushedPoints: [], // [{panelIdx, layerIdx, pointIdx}]
     brushBoxData: null, // {panelIdx, x0, x1, y0, y1}
     interacting: false,
@@ -2123,6 +2172,7 @@ __IGV_HTML__
           panel.layers.push(l);
         }
       }
+      recoverCutTicks(panel);
       panel.grid = buildSpatialGrid(panel);
       state.panels.push(panel);
     }
@@ -2137,7 +2187,35 @@ __IGV_HTML__
     statPointsEl.textContent = `${SCENE.total_points.toLocaleString()} pts`;
     statRenderEl.textContent = SCENE.total_points > SCENE.lod_threshold ? "LOD 60fps Canvas" : "Full Canvas";
     applyUrlHash();
+    state.ready = true;
     requestRender();
+  }
+
+  // Older figures stored axis category names cut with "…". When the same panel's
+  // own data holds exactly one full name starting with the stored part, use it.
+  function recoverCutTicks(panel) {
+    const pool = new Set();
+    for (const l of panel.layers) {
+      if (l.bars) for (const b of l.bars) for (const v of Object.values(b.meta || {})) if (typeof v === "string") pool.add(v);
+      if (l.meta && (l.type === "scatter" || l.type === "line")) {
+        for (const c of Object.values(l.meta)) {
+          if (c.kind === "cat") c.dict.forEach(v => pool.add(String(v)));
+          else if (c.kind === "str" && c.data.length <= 5000) c.data.forEach(v => pool.add(String(v)));
+        }
+      }
+    }
+    for (const axis of ["xticks", "yticks"]) {
+      const spec = panel[axis];
+      if (!spec || !Array.isArray(spec.labels)) continue;
+      const labels = spec.labels.map(lb => {
+        const text = String(lb ?? "");
+        if (!/…$/.test(text)) return text;
+        const stem = text.slice(0, -1);
+        const full = [...pool].filter(v => v.length > stem.length && v.startsWith(stem));
+        return full.length === 1 ? full[0] : text;
+      });
+      panel[axis] = { ...spec, labels };
+    }
   }
 
   // ---- Cross-Panel & Cross-Figure Entity Link Index -----------------------
@@ -2264,6 +2342,7 @@ __IGV_HTML__
       for (const t of normTokens(raw)) if (!clean.includes(t)) clean.push(t);
     }
     state.linkedTokens = clean;
+    state.markPanel = null;
     state.linkedSource = sourceLabel;
     const seen = new Set();
     const matches = [];
@@ -2288,6 +2367,135 @@ __IGV_HTML__
         }, "*");
       } catch (_) {}
     }
+  }
+
+  // Mark every item whose label contains one of `names` as a whole word,
+  // ignoring case: "GENEA" marks "Cohort1 treated GENEA" but "IFNG" does not
+  // mark "IFNGR1", and "B2" does not mark "B2_Mm1a". Unlike
+  // applyLinkedTokens, a name does not also select by a label's first word.
+  // An empty list clears the marks. Returns the number of items marked.
+  // The ring that marks a named item must stand out from every series colour
+  // of the figure, in both themes: take the candidate furthest from all of them.
+  const RING_CANDIDATES = {
+    light: ["#c026d3", "#111111", "#6d28d9", "#0e7490", "#be123c", "#15803d"],
+    dark: ["#f0abfc", "#ffffff", "#67e8f9", "#fde047", "#bef264", "#fda4af"],
+  };
+  const ringCache = {};
+  function ringStyle() {
+    const theme = state.theme === "dark" ? "dark" : "light";
+    if (ringCache[theme]) return ringCache[theme];
+    const rgb = (h) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    const used = [];
+    for (const p of state.panels) for (const h of panelDataColours(p, true)) used.push(rgb(h));
+    let best = null;
+    for (const c of RING_CANDIDATES[theme]) {
+      const v = rgb(c);
+      let d = Infinity;
+      for (const u of used) d = Math.min(d, Math.hypot(v[0] - u[0], v[1] - u[1], v[2] - u[2]));
+      if (!best || d > best.d) best = { color: c, d };
+    }
+    // a thin casing in the page's own background tone keeps the ring readable on any fill
+    ringCache[theme] = { color: best.color, casing: theme === "dark" ? "#0b1220" : "#ffffff", distance: Math.round(best.d) };
+    return ringCache[theme];
+  }
+  function strokeMark(draw, strong, lw, dense = false) {
+    const ring = ringStyle();
+    if (strong && dense) {   // hundreds of rings in one panel: no casing, slightly see-through
+      ctx.globalAlpha = 0.55; ctx.strokeStyle = ring.color; ctx.lineWidth = lw; draw();
+    } else if (strong) {
+      ctx.globalAlpha = 0.95; ctx.strokeStyle = ring.casing; ctx.lineWidth = lw + 2.4; draw();
+      ctx.globalAlpha = 1.0; ctx.strokeStyle = ring.color; ctx.lineWidth = lw; draw();
+    } else {
+      ctx.globalAlpha = 0.5; ctx.strokeStyle = ring.color; ctx.lineWidth = Math.max(1, lw * 0.5); draw();
+    }
+  }
+  function resolvePanel(which) {
+    if (which === null || which === undefined || which === "") return null;
+    if (typeof which === "number") return state.panels[which] ? which : null;
+    const want = String(which).trim().toLowerCase().replace(/^panel\s+/, "");
+    const i = state.panels.findIndex(p => String(p.letter || "").toLowerCase() === want);
+    return i >= 0 ? i : null;
+  }
+  function hasWord(text, w) {
+    const isWordChar = (c) => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+    const t = String(text || "").toLowerCase();
+    for (let from = 0; ;) {
+      const i = t.indexOf(w, from);
+      if (i < 0) return false;
+      if (!isWordChar(t[i - 1]) && !isWordChar(t[i + w.length])) return true;
+      from = i + 1;
+    }
+  }
+  // How the chosen panel is marked: "items" (rings on its own items), "title"
+  // (the name stands only in its title or axis labels, so the panel is framed),
+  // or "none" (the name is nowhere in that panel).
+  function chosenPanelMark() {
+    const i = state.markPanel;
+    if (i === null) return "";
+    if (state.linkedMatches.some(m => m.panelIdx === i)) return "items";
+    const p = state.panels[i];
+    return state.linkedTokens.some(w => [p.title, p.xlabel, p.ylabel].some(t => hasWord(t, w))) ? "title" : "none";
+  }
+  // The chosen panel gets a frame in the ring colour, so it is the one that stands out.
+  function drawMarkFrame() {
+    const how = chosenPanelMark();
+    if (how !== "items" && how !== "title") return;
+    const r = state.panels[state.markPanel].rect;
+    if (!r) return;
+    ctx.save();
+    strokeMark(() => ctx.strokeRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8), true, 2.2);
+    ctx.restore();
+  }
+  // What is ringed now: asked panel, panels that hold a ringed item, ring colour.
+  function markSummary() {
+    const per = new Map();
+    for (const m of state.linkedMatches) per.set(m.panelIdx, (per.get(m.panelIdx) || 0) + 1);
+    const idxs = [...per.keys()].sort((a, b) => a - b);
+    const chosen = state.markPanel;
+    return {
+      matches: state.linkedMatches.length,
+      panels: idxs.map(i => String(state.panels[i].letter)),
+      counts: Object.fromEntries(idxs.map(i => [String(state.panels[i].letter), per.get(i)])),
+      panel: chosen === null ? "" : String(state.panels[chosen].letter),
+      inPanel: chosen === null ? null : (per.get(chosen) || 0),
+      panelMarked: chosenPanelMark(),
+      ring: ringStyle().color,
+    };
+  }
+
+  function markByName(names, sourceLabel = "", panel = null) {
+    const wanted = (Array.isArray(names) ? names : [names])
+      .map(v => String(v ?? "").trim().toLowerCase())
+      .filter(v => v.length >= 2);
+    const isWordChar = (c) => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
+    const seen = new Set();
+    const matches = [];
+    for (const [key, hits] of state.linkIndex.entries()) {
+      let found = false;
+      for (const w of wanted) {
+        let from = 0;
+        while (!found) {
+          const i = key.indexOf(w, from);
+          if (i < 0) break;
+          if (!isWordChar(key[i - 1]) && !isWordChar(key[i + w.length])) found = true;
+          from = i + 1;
+        }
+        if (found) break;
+      }
+      if (!found) continue;
+      for (const h of hits) {
+        const id = `${h.panelIdx}:${h.kind}:${h.layerIdx}:${h.idx}`;
+        if (!seen.has(id)) { seen.add(id); matches.push(h); }
+      }
+    }
+    state.linkedTokens = wanted;
+    state.linkedSource = wanted.length ? sourceLabel : "";
+    state.linkedMatches = matches;
+    // the panel the reader chose is the one marked clearly; others get a fainter mark
+    state.markPanel = wanted.length ? resolvePanel(panel) : null;
+    renderLinkedCard();
+    buildLineage();
+    return matches.length;
   }
 
   function renderLinkedCard() {
@@ -2399,7 +2607,7 @@ __IGV_HTML__
       if (idx >= 0) {
         state.activePanelIdx = idx;
         state.maximizedPanelIdx = idx;
-        computePanelRects();
+        relayout();
       }
     }
     const selParam = params.get("select");
@@ -2428,11 +2636,22 @@ __IGV_HTML__
         applyLinkedTokens(msg.tokens, msg.sourceStem || "linked figure", false);
       } else {
         state.linkedTokens = [];
+        state.markPanel = null;
         state.linkedMatches = [];
         state.linkedSource = "";
         renderLinkedCard();
       }
       requestRender();
+    } else if (msg.type === "lab-figure-mark") {
+      // A host page (for example a manuscript whose text names a gene) asks
+      // this figure to mark every item whose label contains that name.
+      // "panel" (a letter) names the panel the reader chose. The answer says
+      // what was ringed: total, panels holding a ring, and the count in the chosen panel.
+      markByName(msg.names !== undefined ? msg.names : msg.name, msg.source || "host page", msg.panel);
+      requestRender();
+      try {
+        if (ev.source) ev.source.postMessage({ type: "lab-figure-marked", stem: SCENE.stem, ...markSummary() }, "*");
+      } catch (_) {}
     } else if (msg.type === "lab-figure-theme" && (msg.theme === "light" || msg.theme === "dark")) {
       state.theme = msg.theme;
       document.documentElement.setAttribute("data-theme", msg.theme);
@@ -2443,6 +2662,9 @@ __IGV_HTML__
   // ---- Legend & Provenance UI --------------------------------------------
   function buildLegend() {
     legendBar.innerHTML = "";
+    // The legend is drawn on the figure itself (and is clickable there), so the
+    // separate row of chips is only kept for scenes that switch the fixes off.
+    if (FIX) { legendBar.classList.add("empty"); return; }
     const seen = new Map();
     for (const p of state.panels) {
       for (const l of p.layers) {
@@ -2529,6 +2751,7 @@ __IGV_HTML__
     if (state.maximizedPanelIdx !== null) {
       const p = state.panels[state.maximizedPanelIdx];
       p.rect = { x: padL, y: padT, w: Math.max(80, W - padL - padR), h: Math.max(80, H - padT - padB) };
+      fitLayout();
       addPanelOverlayButton(p, state.maximizedPanelIdx, true);
       return;
     }
@@ -2553,6 +2776,7 @@ __IGV_HTML__
       const pw = Math.max(80, Math.round(boxW - padL - extraR));
       const ph = Math.max(80, Math.round(boxH - padT - padB));
       p.rect = { x: ox + padL, y: oy + padT, w: pw, h: ph };
+      fitLayout();
       if (state.colorbars.length) {
         state.colorbars[0].rect = { x: p.rect.x + p.rect.w + 14, y: p.rect.y, w: 14, h: p.rect.h };
       }
@@ -2591,8 +2815,10 @@ __IGV_HTML__
         w: Math.max(52, Math.round(nw * innerW)),
         h: Math.max(52, Math.round(nh * innerH)),
       };
-      addPanelOverlayButton(p, idx, false);
+      p.baseRect = { ...p.rect };
     });
+    fitLayout();
+    state.panels.forEach((p, idx) => addPanelOverlayButton(p, idx, false));
     state.colorbars.forEach(cb => {
       const nx = (cb.bbox[0] - minX) / spanX;
       const ny = 1 - ((cb.bbox[1] + cb.bbox[3] - minY) / spanY);
@@ -2604,6 +2830,14 @@ __IGV_HTML__
         w: Math.max(12, Math.round(nw * innerW)),
         h: Math.max(12, Math.round(nh * innerH)),
       };
+      // a colour bar follows the panel it was drawn beside when that panel gave up room
+      for (const p of state.panels) {
+        const b = p.baseRect;
+        if (cb.orientation === "vertical" && b && Math.abs(b.y - cb.rect.y) <= 6 && Math.abs(b.h - cb.rect.h) <= 12) {
+          cb.rect.y = p.rect.y; cb.rect.h = p.rect.h;
+          break;
+        }
+      }
     });
   }
 
@@ -2613,13 +2847,14 @@ __IGV_HTML__
     btn.type = "button";
     btn.textContent = isMax ? "⤡" : "⤢";
     btn.title = isMax ? "Restore multi-panel view (Esc)" : `Expand Panel ${panel.letter}`;
-    btn.style.left = `${panel.rect.x + panel.rect.w - 26}px`;
-    btn.style.top = `${Math.max(4, panel.rect.y - 26)}px`;
+    btn.style.left = `${(panel.rect.x + panel.rect.w) * state.scale - 26}px`;
+    btn.style.top = `${Math.max(2, panel.rect.y * state.scale - 24)}px`;
+    if (state.scale < 1) { btn.style.transformOrigin = "100% 100%"; btn.style.transform = `scale(${Math.max(0.7, state.scale)})`; }
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       state.maximizedPanelIdx = isMax ? null : idx;
       state.activePanelIdx = idx;
-      computePanelRects();
+      relayout();
       requestRender();
     });
     overlaysEl.appendChild(btn);
@@ -2646,6 +2881,1081 @@ __IGV_HTML__
     return s0 + ((panel.rect.y + panel.rect.h - py) / (panel.rect.h || 1)) * (s1 - s0);
   }
 
+  // ---- Fit fixes: make labels fit before anything is cut -------------------
+  // Order of preference everywhere: wrap, then smaller type, then turn, and
+  // only as a last resort cut with "…" (which the fit check always reports).
+  // A scene with "fit": "off" keeps one-line labels and no drawn legend.
+  const FIX = SCENE.fit !== "off";
+  const DESIGN_W = 860;            // px: the width figures are composed for
+  const MIN_TEXT_PX = 6.5;         // px on screen (about 5 pt, the smallest size journals accept in a figure)
+  // A value printed inside a bar needs its digits (not its font size) at least this tall
+  // on screen; when the drawing is shown smaller than that allows (for the usual 10 px
+  // label, below about 90%), the value goes just beyond the end of its bar.
+  const MIN_BAR_DIGIT_PX = 6.5;
+  const DIGIT_EM = 0.716;
+  const MOVE_SMALL_IN_BAR = true;
+  const SCALE_FLOOR = MIN_TEXT_PX / 10;   // the viewer's own smallest text is 10 px
+  const SANS = "Arial, Helvetica, sans-serif";
+  const _tw = new Map();
+  function textW(text, font) {
+    const k = font + "\n" + text;
+    let w = _tw.get(k);
+    if (w === undefined) {
+      const prev = ctx.font;
+      ctx.font = font;
+      w = ctx.measureText(text).width;
+      ctx.font = prev;
+      if (_tw.size > 20000) _tw.clear();
+      _tw.set(k, w);
+    }
+    return w;
+  }
+  function wrapText(text, font, maxW, maxLines) {
+    const words = String(text).split(/\s+/).filter(Boolean);
+    const lines = [];
+    let cur = "";
+    for (const w of words) {
+      const trial = cur ? cur + " " + w : w;
+      if (!cur || textW(trial, font) <= maxW) cur = trial;
+      else { lines.push(cur); cur = w; }
+    }
+    if (cur) lines.push(cur);
+    return { lines, ok: lines.length <= maxLines && lines.every(l => textW(l, font) <= maxW) };
+  }
+  function cutText(text, font, maxW) {
+    let t = String(text);
+    if (textW(t, font) <= maxW) return t;
+    while (t.length > 1 && textW(t + "…", font) > maxW) t = t.slice(0, -1);
+    return t.trimEnd() + "…";
+  }
+  function fitText(text, weight, sizes, maxW, maxLines) {
+    const full = String(text);
+    if (!FIX) {
+      const font = `${weight}${sizes[0]}px ${SANS}`;
+      return { lines: [full], font, px: sizes[0], truncated: false, full };
+    }
+    for (const px of sizes) {
+      const font = `${weight}${px}px ${SANS}`;
+      const w = wrapText(full, font, maxW, maxLines);
+      if (w.ok) return { lines: w.lines, font, px, truncated: false, full };
+    }
+    const px = sizes[sizes.length - 1], font = `${weight}${px}px ${SANS}`;
+    const all = wrapText(full, font, maxW, 1e9).lines;
+    const lines = all.slice(0, maxLines);
+    if (all.length > maxLines) lines[maxLines - 1] = all.slice(maxLines - 1).join(" ") + " …";
+    return { lines: lines.map(l => cutText(l, font, maxW)), font, px, truncated: true, full };
+  }
+
+  function ticksOf(p, r, axis) {
+    const isX = axis === "x";
+    const scale = isX ? p.xscale : p.yscale, lim = isX ? p.xlim : p.ylim, spec = isX ? p.xticks : p.yticks;
+    const s0 = toScale(lim[0], scale), s1 = toScale(lim[1], scale);
+    const lo = Math.min(s0, s1), hi = Math.max(s0, s1);
+    const raw = spec
+      ? spec.pos.map((val, i) => ({ val, label: spec.labels[i] })).filter(t => {
+          const sv = toScale(t.val, scale); return sv >= lo - 1e-6 && sv <= hi + 1e-6;
+        })
+      : niceTicks(lim[0], lim[1], Math.max(3, Math.floor(isX ? r.w / 85 : r.h / 55)), scale);
+    const k = (isX ? r.w : r.h) / ((s1 - s0) || 1);
+    return raw.map(t => ({
+      val: t.val, label: String(t.label ?? ""), srcCut: Boolean(spec) && /…$/.test(String(t.label ?? "")),
+      px: isX ? r.x + (toScale(t.val, scale) - s0) * k : r.y + r.h - (toScale(t.val, scale) - s0) * k,
+    }));
+  }
+  function titlePlan(p, r) {
+    const multi = state.panels.length > 1;
+    const full = multi ? `${p.letter}. ${p.title || ""}`.trim() : (p.title || "");
+    if (!full) return null;
+    const maxW = multi ? Math.max(36, r.w - 30) : Math.max(60, r.w);
+    if (!FIX) {
+      const font = `700 12.5px ${SANS}`;
+      let t = full;
+      if (textW(t, font) > maxW) {
+        while (t.length > 3 && textW(t + "…", font) > maxW) t = t.slice(0, -1);
+        t += "…";
+      }
+      return { lines: [t], font, px: 12.5, truncated: t !== full, full };
+    }
+    // Wrap to the full panel width; only the bottom line stays clear of the
+    // expand button at the panel's top-right corner.
+    const wide = Math.max(maxW, r.w), maxLines = r.w < 130 ? 4 : 3;
+    for (const px of [12.5, 11.5, 10.5]) {
+      const font = `700 ${px}px ${SANS}`;
+      const lines = wrapText(full, font, wide, 9).lines;
+      const tail = wrapText(lines.pop(), font, maxW, 9).lines;
+      const all = lines.concat(tail);
+      if (all.length <= maxLines && all.every((l, k) => textW(l, font) <= (k === all.length - 1 ? maxW : wide))) {
+        return { lines: all, font, px, truncated: false, full };
+      }
+    }
+    return fitText(full, "700 ", [10.5], maxW, maxLines);
+  }
+  // x tick labels that would print over each other: wrap them, else slant them,
+  // else stand them upright, else show every k-th one.
+  function xTickPlan(p, r, ticks) {
+    let font = `11px ${SANS}`;
+    const lh = 13;
+    const inView = ticks.map(t => t.px >= r.x - 2 && t.px <= r.x + r.w + 2);
+    const plan = { mode: "plain", rank: 0, font, h: lh, show: inView.slice(), shown: 0, total: 0 };
+    const idx = ticks.map((_, i) => i).filter(i => inView[i]);
+    plan.total = plan.shown = idx.length;
+    if (!FIX || !idx.length) return plan;
+    const ext = idx.map(i => { const w = textW(ticks[i].label, font); return [ticks[i].px - w / 2, ticks[i].px + w / 2]; });
+    if (!p.xticks) {
+      let last = -Infinity;
+      idx.forEach((i, k) => { if (ext[k][0] - last < 6) { plan.show[i] = false; } else last = ext[k][1]; });
+      return plan;
+    }
+    let clash = ext[0][0] < r.x - 12 || ext[ext.length - 1][1] > r.x + r.w + 12;
+    for (let k = 1; k < ext.length && !clash; k++) clash = ext[k][0] - ext[k - 1][1] < 4;
+    // panels in one row use the same style, the strongest any of them needs
+    const want = Math.max(clash ? 1 : 0, p.xtRank || 0);
+    if (want === 0) return plan;
+    let gap = Infinity;
+    for (let k = 1; k < idx.length; k++) gap = Math.min(gap, ticks[idx[k]].px - ticks[idx[k - 1]].px);
+    if (want === 1) {
+      const edge = 2 * (Math.min(ticks[idx[0]].px - r.x, r.x + r.w - ticks[idx[idx.length - 1]].px) + 12);
+      const slot = Math.max(18, Math.min(Number.isFinite(gap) ? gap - 4 : r.w, edge));
+      for (const px of [11, 10]) {
+        const f = `${px}px ${SANS}`;
+        const wrapped = idx.map(i => wrapText(ticks[i].label, f, slot, 3));
+        if (!wrapped.every(w => w.ok)) continue;
+        plan.mode = "wrap"; plan.rank = 1; plan.font = f;
+        plan.lines = {};
+        idx.forEach((i, k) => { plan.lines[i] = wrapped[k].lines; });
+        plan.h = Math.max(...wrapped.map(w => w.lines.length)) * lh;
+        return plan;
+      }
+    }
+    plan.mode = "rot";
+    plan.rank = 2;
+    plan.angle = -Math.PI / 4;
+    let step = 1;
+    if (want === 3 || gap * Math.SQRT1_2 < 12) {
+      plan.angle = -Math.PI / 2;
+      plan.rank = 3;
+      if (gap < 12) step = Math.ceil(12 / Math.max(gap, 0.5));
+    }
+    const maxLen = 175;
+    plan.labels = {};
+    let longest = 0;
+    idx.forEach((i, k) => {
+      if (k % step !== 0) { plan.show[i] = false; return; }
+      plan.labels[i] = cutText(ticks[i].label, font, maxLen);
+      longest = Math.max(longest, textW(plan.labels[i], font));
+    });
+    plan.shown = Math.ceil(idx.length / step);
+    plan.h = (plan.angle === -Math.PI / 2 ? longest : longest * Math.SQRT1_2 + 9) + 2;
+    return plan;
+  }
+  function yTickPlan(p, r, ticks) {
+    const font = `11px ${SANS}`;
+    const inView = ticks.map(t => t.px >= r.y - 2 && t.px <= r.y + r.h + 2);
+    const plan = { font, show: inView.slice(), maxW: 0, shown: 0, total: 0 };
+    const idx = ticks.map((_, i) => i).filter(i => inView[i]).sort((a, b) => ticks[a].px - ticks[b].px);
+    plan.total = idx.length;
+    if (FIX && idx.length > 1) {
+      if (p.yticks) {
+        let gap = Infinity;
+        for (let k = 1; k < idx.length; k++) gap = Math.min(gap, ticks[idx[k]].px - ticks[idx[k - 1]].px);
+        const step = gap < 12 ? Math.ceil(12 / Math.max(gap, 0.5)) : 1;
+        idx.forEach((i, k) => { if (k % step !== 0) plan.show[i] = false; });
+      } else {
+        let last = -Infinity;
+        idx.forEach(i => { if (ticks[i].px - last < 12) plan.show[i] = false; else last = ticks[i].px; });
+      }
+    }
+    for (const i of idx) if (plan.show[i]) { plan.shown++; plan.maxW = Math.max(plan.maxW, textW(ticks[i].label, font)); }
+    return plan;
+  }
+  const xLabelPlan = (p, r) => fitText(p.xlabel, "600 ", [12, 11, 10], Math.max(p.xlabOver < 12 ? 40 : 60, r.w + 2 * (p.xlabOver === undefined ? 12 : p.xlabOver)), 3);
+  const yLabelPlan = (p, r) => fitText(p.ylabel, "600 ", [12, 11, 10], Math.max(60, r.h + 20), 2);
+
+  // ---- Legend drawn on the figure itself, so every export carries it --------
+  function lettersLabel(idxs) {
+    const sorted = idxs.slice().sort((a, b) => a - b);
+    const L = sorted.map(i => state.panels[i].letter);
+    const run = sorted.every((v, k) => k === 0 || v === sorted[k - 1] + 1);
+    if (L.length >= 3 && run) return `${L[0]}–${L[L.length - 1]}`;
+    return L.join(", ");
+  }
+  // Panels whose colours mean the same thing share one legend. Two panels that
+  // use one colour for two things, or one name with two colours, get two legends.
+  function legendGroups(vis) {
+    const norm = (v) => String(v || "").trim().toLowerCase();
+    const groups = [];
+    for (const [i, p] of vis) {
+      // a name the panel already shows as its title or on its own axis needs no legend entry
+      const onAxis = new Set([p.xticks, p.yticks].flatMap(t => (t && t.labels) || []).map(norm));
+      const all = panelLegendEntries(p).filter(e => norm(e.label) !== norm(p.title) && !onAxis.has(norm(e.label)));
+      const hidden = all.filter(e => e.toggle && state.hiddenSeries.has(e.label)).map(e => e.label);
+      const ents = state.exporting ? all.filter(e => !hidden.includes(e.label)) : all;
+      if (!all.length) continue;
+      // Panels share one legend only when they share at least one name-and-colour
+      // pair and disagree on none; two unrelated colour systems get two legends.
+      const fits = (g) => all.every(e =>
+        (!g.byLabel.has(e.label) || g.byLabel.get(e.label) === e.color)
+        && (!g.byColour.has(e.color) || g.byColour.get(e.color) === e.label))
+        && all.some(e => g.byLabel.get(e.label) === e.color);
+      let g = groups.find(fits);
+      if (!g) { g = { panels: [], entries: [], hidden: [], byLabel: new Map(), byColour: new Map() }; groups.push(g); }
+      g.panels.push(i);
+      for (const e of all) { g.byLabel.set(e.label, e.color); g.byColour.set(e.color, e.label); }
+      for (const e of ents) if (!g.entries.some(x => x.label === e.label)) g.entries.push(e);
+      for (const h of hidden) if (!g.hidden.includes(h)) g.hidden.push(h);
+    }
+    return groups.filter(g => g.entries.length + g.hidden.length >= 2 || g.entries.some(e => e.key)
+      || g.panels.some(i => panelDataColours(state.panels[i], true).size >= 2));
+  }
+  function legendStrip(g, prefix) {
+    const font = `11.5px ${SANS}`, bold = `700 11.5px ${SANS}`, maxW = Math.max(120, state.canvasW - 16);
+    const items = [];
+    if (prefix) items.push({ type: "prefix", text: `${prefix}:`, w: textW(`${prefix}:`, bold) + 9 });
+    for (const e of g.entries) {
+      const text = cutText(e.label, font, maxW - 34);
+      // a colour-bar key reads: low value, the bar, high value, then the name of the scale
+      const sw = e.kind === "ramp" ? 0
+        : (e.kind === "glyph" ? Math.ceil(textW(e.glyph, bold)) + 5 : (e.kind === "dash" ? 21 : 15));
+      // a colour-bar key reads: name of the scale, low value, the bar, high value
+      const tail = e.kind === "ramp" ? Math.ceil(8 + textW(e.vmin, font) + 5 + 72 + 5 + textW(e.vmax, font)) : 0;
+      items.push({ type: "entry", entry: e, text, sw, w: sw + textW(text, font) + tail + 14, cut: text !== e.label });
+    }
+    if (state.exporting && g.hidden.length) {
+      const text = cutText(`Not drawn (hidden by the reader): ${g.hidden.join(", ")}`, `italic ${font}`, maxW - 8);
+      items.push({ type: "note", text, w: textW(text, `italic ${font}`) + 8, own: true });
+    }
+    const lines = [];
+    let cur = { items: [], w: 0 };
+    for (const it of items) {
+      if (cur.items.length && (cur.w + it.w > maxW || it.own)) { lines.push(cur); cur = { items: [], w: 0 }; }
+      cur.items.push(it);
+      cur.w += it.w;
+    }
+    if (cur.items.length) lines.push(cur);
+    return { lines, h: lines.length * 16 + 4, font, bold, cx: 0, y: 0 };
+  }
+
+  // Give every panel the room its own labels need, taking it from the plot
+  // area and never from a neighbour: rows keep one shared bottom edge.
+  function fitLayout() {
+    const vis = visiblePanels();
+    const W = state.canvasW, H = state.canvasH;
+    state.legendPlan = [];
+    for (const [, p] of vis) { p.leftRoom = p.rect.x - 4; p.xtRank = 0; }
+    if (!FIX) return;
+    const hOver = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x;
+    // 1. room on the left for y tick labels and the y-axis label
+    for (const [, p] of vis) {
+      const r = p.rect;
+      let edge = 4;
+      for (const [, q] of vis) {
+        const sq = q.rect;
+        if (q !== p && sq.x + sq.w <= r.x + 1 && sq.y < r.y + r.h && sq.y + sq.h > r.y) edge = Math.max(edge, sq.x + sq.w + 10);
+      }
+      const yt = yTickPlan(p, r, ticksOf(p, r, "y"));
+      const yl = p.ylabel ? yLabelPlan(p, r) : null;
+      const need = 7 + yt.maxW + (yl ? 7 + yl.lines.length * 14 : 0);
+      if (need > r.x - edge) {
+        const d = Math.min(Math.ceil(need - (r.x - edge)), Math.round(r.w * 0.45));
+        r.x += d; r.w -= d;
+      }
+      p.leftRoom = r.x - edge;
+    }
+    // An x-axis label may be wider than its panel by 12 px on each side, but
+    // only as far as half the gap to the panel beside it (two neighbours'
+    // labels otherwise ran into each other).
+    for (const [, p] of vis) {
+      const r = p.rect;
+      let gap = Infinity;
+      for (const [, q] of vis) {
+        const sq = q.rect;
+        if (q === p || !q.xlabel || Math.abs((sq.y + sq.h) - (r.y + r.h)) > 40) continue;
+        const g = sq.x >= r.x + r.w ? sq.x - (r.x + r.w) : (r.x >= sq.x + sq.w ? r.x - (sq.x + sq.w) : Infinity);
+        gap = Math.min(gap, g);
+      }
+      p.xlabOver = Math.max(0, Math.min(12, Math.floor(gap / 2 - 4)));
+    }
+    // 2. what each panel needs above (title) and below (ticks, axis label)
+    const rows = [];
+    for (const [, p] of vis) {
+      const b = p.rect.y + p.rect.h;
+      let row = rows.find(R => Math.abs(R.bottom - b) <= 3);
+      if (!row) { row = { bottom: b, panels: [], strips: [] }; rows.push(row); }
+      row.panels.push(p);
+    }
+    for (const R of rows) {
+      const cat = R.panels.filter(p => p.xticks);
+      const rank = Math.max(0, ...cat.map(p => xTickPlan(p, p.rect, ticksOf(p, p.rect, "x")).rank));
+      for (const p of cat) p.xtRank = rank;
+    }
+    const topNeed = new Map(), botNeed = new Map();
+    for (const [, p] of vis) {
+      const r = p.rect;
+      const tp = titlePlan(p, r);
+      topNeed.set(p, tp ? 9 + tp.lines.length * Math.round(tp.px * 1.2) : 0);
+      const xt = xTickPlan(p, r, ticksOf(p, r, "x"));
+      const xl = p.xlabel ? xLabelPlan(p, r) : null;
+      botNeed.set(p, 6 + xt.h + (xl ? 4 + xl.lines.length * Math.round(xl.px * 1.2) : 0) + 3);
+    }
+    for (const [, p] of vis) {
+      const r = p.rect;
+      const hasAbove = vis.some(([, q]) => q !== p && q.rect.y + q.rect.h <= r.y + 1 && hOver(q.rect, r));
+      const d = Math.ceil(topNeed.get(p) + 2 - r.y);
+      if (!hasAbove && d > 0) { const dd = Math.min(d, Math.round(r.h * 0.3)); r.y += dd; r.h -= dd; }
+    }
+    // 3. legends: one strip per colour system, under the lowest row it explains
+    const groups = legendGroups(vis);
+    for (const g of groups) {
+      const gp = g.panels.map(i => state.panels[i]);
+      let row = null;
+      for (const R of rows) if (R.panels.some(p => gp.includes(p)) && (!row || R.bottom > row.bottom)) row = R;
+      const inRow = row.panels.filter(p => gp.includes(p));
+      // say which panels a legend is for unless it is the one legend for all of them
+      g.strip = legendStrip(g, (groups.length > 1 || g.panels.length < vis.length) ? lettersLabel(g.panels) : "");
+      g.strip.cx = (Math.min(...inRow.map(p => p.rect.x)) + Math.max(...inRow.map(p => p.rect.x + p.rect.w))) / 2;
+      row.strips.push(g);
+    }
+    rows.sort((a, b) => a.bottom - b.bottom);
+    for (const R of rows) {
+      const x0 = R.strips.length ? 0 : Math.min(...R.panels.map(p => p.rect.x));
+      const x1 = R.strips.length ? W : Math.max(...R.panels.map(p => p.rect.x + p.rect.w));
+      const dec = Math.max(...R.panels.map(p => botNeed.get(p)));
+      const need = dec + R.strips.reduce((a, g) => a + g.strip.h + 2, 0);
+      let limit = H - 3;
+      for (const [, q] of vis) {
+        const sq = q.rect;
+        if (!R.panels.includes(q) && sq.y >= R.bottom - 3 && sq.x < x1 && sq.x + sq.w > x0) limit = Math.min(limit, sq.y - topNeed.get(q));
+      }
+      let extra = Math.ceil(R.bottom + need - limit);
+      // When this row would lose more than a quarter of its height, the row
+      // below gives up half of the room (in a narrow frame the upper row was
+      // otherwise squeezed until its own labels collided).
+      const minH = Math.min(...R.panels.map(p => p.rect.h));
+      if (extra > 0.25 * minH) {
+        const below = vis.map(([, q]) => q).filter(q => !R.panels.includes(q)
+          && q.rect.y >= R.bottom - 3 && q.rect.x < x1 && q.rect.x + q.rect.w > x0);
+        if (below.length) {
+          const share = Math.min(Math.ceil(extra / 2), ...below.map(q => Math.round(q.rect.h * 0.3)));
+          for (const q of below) { q.rect.y += share; q.rect.h -= share; }
+          extra -= share;
+        }
+      }
+      if (extra > 0) for (const p of R.panels) p.rect.h -= Math.min(extra, Math.round(p.rect.h * 0.5));
+      let y = Math.max(...R.panels.map(p => p.rect.y + p.rect.h)) + dec;
+      for (const g of R.strips) { g.strip.y = y + 2; y += g.strip.h + 2; }
+    }
+    state.legendPlan = groups;
+  }
+
+  function drawLegends(textColor) {
+    const W = state.canvasW;
+    fit.legend = { colours: {}, summary: [] };
+    state.legendHits = [];
+    for (const g of state.legendPlan || []) {
+      const st = g.strip;
+      let y = st.y, bx0 = Infinity, bx1 = -Infinity;
+      for (const line of st.lines) {
+        let x = Math.max(8, Math.min(st.cx - line.w / 2, W - 8 - line.w));
+        bx0 = Math.min(bx0, x); bx1 = Math.max(bx1, x + line.w);
+        for (const it of line.items) {
+          ctx.save();
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = textColor;
+          if (it.type === "prefix") {
+            ctx.font = st.bold;
+            ctx.fillText(it.text, x, y + 8);
+            recText("legend", g.panels[0], it.text, x, y + 8);
+          } else if (it.type === "note") {
+            ctx.font = `italic ${st.font}`;
+            ctx.globalAlpha = 0.8;
+            ctx.fillText(it.text, x, y + 8);
+            recText("legend", g.panels[0], it.text, x, y + 8);
+          } else {
+            const e = it.entry;
+            const off = e.toggle && state.hiddenSeries.has(e.label);
+            ctx.globalAlpha = off ? 0.35 : 1;
+            ctx.fillStyle = e.color;
+            ctx.strokeStyle = e.color;
+            if (e.kind === "ramp") {
+              ctx.fillStyle = textColor;
+              ctx.font = st.font;
+              const vx = x + textW(it.text, st.font) + 8;
+              ctx.fillText(e.vmin, vx, y + 8);
+              recText("legend", g.panels[0], e.vmin, vx, y + 8);
+              const bx = vx + textW(e.vmin, st.font) + 5;
+              const grad = ctx.createLinearGradient(bx, 0, bx + 72, 0);
+              e.ramp.forEach((hex, k) => grad.addColorStop(k / (e.ramp.length - 1), hex));
+              ctx.fillStyle = grad;
+              ctx.fillRect(bx, y + 3, 72, 10);
+              ctx.strokeStyle = textColor; ctx.lineWidth = 0.6;
+              ctx.strokeRect(bx + 0.5, y + 3.5, 71, 9);
+              ctx.fillStyle = textColor;
+              ctx.fillText(e.vmax, bx + 77, y + 8);
+              recText("legend", g.panels[0], e.vmax, bx + 77, y + 8);
+            } else if (e.kind === "glyph") {
+              ctx.fillStyle = textColor;
+              ctx.font = st.bold;
+              ctx.fillText(e.glyph, x, y + 8);
+              recText("legend", g.panels[0], e.glyph, x, y + 8);
+            } else if (e.kind === "line") {
+              ctx.lineWidth = 2.2;
+              ctx.beginPath(); ctx.moveTo(x, y + 8); ctx.lineTo(x + 11, y + 8); ctx.stroke();
+            } else if (e.kind === "dash") {
+              ctx.lineWidth = 1.6;
+              ctx.setLineDash([4, 3]);
+              ctx.beginPath(); ctx.moveTo(x, y + 8); ctx.lineTo(x + 17, y + 8); ctx.stroke();
+              ctx.setLineDash([]);
+            } else if (e.kind === "ring") {
+              ctx.lineWidth = 1.6;
+              ctx.beginPath(); ctx.arc(x + 5.5, y + 8, 4.5, 0, Math.PI * 2); ctx.stroke();
+            } else if (e.kind === "point") {
+              ctx.beginPath(); ctx.arc(x + 5.5, y + 8, e.r ? Math.max(2, Math.min(5.5, e.r)) : 4.5, 0, Math.PI * 2); ctx.fill();
+            } else {
+              ctx.fillRect(x, y + 3, 10, 10);
+            }
+            ctx.fillStyle = textColor;
+            ctx.font = st.font;
+            ctx.fillText(it.text, x + it.sw, y + 8);
+            const tr = recText("legend", g.panels[0], it.text, x + it.sw, y + 8, it.cut ? { truncated: true, full: e.label } : null);
+            if (off) {
+              ctx.strokeStyle = textColor; ctx.lineWidth = 1;
+              ctx.beginPath(); ctx.moveTo(x + it.sw, y + 8.5); ctx.lineTo(tr.x1, y + 8.5); ctx.stroke();
+            }
+            if (e.toggle) state.legendHits.push({ x0: x - 2, y0: y, x1: x + it.w - 8, y1: y + 16, label: e.label });
+          }
+          ctx.restore();
+          x += it.w;
+        }
+        y += 16;
+      }
+      const cols = g.entries.filter(e => !(e.toggle && state.hiddenSeries.has(e.label))).map(e => e.color);
+      for (const i of g.panels) fit.legend.colours[i] = cols;
+      fit.legend.summary.push({
+        panels: lettersLabel(g.panels), entries: g.entries.map(e => e.label), hidden: g.hidden.slice(),
+        x: Math.round(bx0), y: Math.round(st.y), w: Math.round(bx1 - bx0), h: st.h,
+      });
+    }
+  }
+
+  // Labels inside a plot: measure all of them first, then move a label only if
+  // it sits on another label, on a mark that is not its own, or is cut off.
+  function annBox(a, dx, dy) {
+    const x = a.px + dx, y = a.py + dy;
+    if (a.rot) {
+      // upright text reads bottom to top: its length runs up the screen from the anchor
+      const u0 = a.align === "right" ? -a.w : (a.align === "center" ? -a.w / 2 : 0);
+      return { x0: x - a.asc, x1: x + a.desc, y0: y - u0 - a.w, y1: y - u0 };
+    }
+    const l = a.align === "right" ? x - a.w : (a.align === "center" ? x - a.w / 2 : x);
+    return { x0: l, x1: l + a.w, y0: y - a.asc, y1: y + a.desc };
+  }
+  // A moved label must stay beside the mark it names: it may end up at most this much
+  // further from that mark than where the script put it (1.5 lines, at least 12 px).
+  function farReach(bx) { return Math.max(12, 1.5 * Math.min(bx.x1 - bx.x0, bx.y1 - bx.y0)); }
+  function placeAnnotations(ann, pIdx, r) {
+    const marks = fit.marks.filter(mk => mk.panel === pIdx);
+    if (!ann.length || ann.length > 300 || ann.length * (marks.length + ann.length) > 250000) return 0;
+    const TOL = 1.5, placed = [];
+    // A label is not moved further onto a bar than it already was: dark text
+    // on a filled bar is harder to read than the overlap it was moved to avoid.
+    const bars = fit.bars[pIdx] || [];
+    const onBars = (bx) => {
+      let area = 0;
+      for (const b of bars) {
+        const w = Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0), h = Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0);
+        if (w > 0 && h > 0) area += w * h;
+      }
+      return area;
+    };
+    let moved = 0;
+    const clashes = (a, bx, strict, marksOk) => {
+      const obs = [];
+      if (bx.x0 < r.x - TOL || bx.x1 > r.x + r.w + TOL || bx.y0 < r.y - TOL || bx.y1 > r.y + r.h + TOL) obs.push(null);
+      for (const mk of marks) {
+        if (marksOk) break;
+        if (!strict && mk === a.own) continue;
+        if (markDepth(mk, bx) > TOL) obs.push(markBox(mk));
+      }
+      for (const b of placed) {
+        if (Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0) > TOL && Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0) > TOL) obs.push(b);
+      }
+      return obs;
+    };
+    // the bar a label is printed on (most of the label on it), unless that is a heat-map cell
+    const barUnder = (bx) => {
+      const area = Math.max(1, (bx.x1 - bx.x0) * (bx.y1 - bx.y0));
+      let cov = 0, best = null, most = 0;
+      for (const b of bars) {
+        const w = Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0), h = Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0);
+        if (w > 0 && h > 0) { cov += w * h; if (w * h > most) { most = w * h; best = b; } }
+      }
+      return cov >= 0.35 * area && best && !best.cell ? best : null;
+    };
+    for (const a of ann) {
+      a.dx = 0; a.dy = 0; a.offBar = false;
+      const b0 = annBox(a, 0, 0);
+      a.own = ownerMark(b0, marks);
+      // A value inside its bar whose digits would be too small to read at the size the
+      // drawing is shown goes just beyond the end of its bar (above a standing bar, past
+      // the end of a lying one), if that spot is clear; otherwise it stays and is reported.
+      const bar = MOVE_SMALL_IN_BAR && state.scale < 1 && a.digit * state.scale < MIN_BAR_DIGIT_PX ? barUnder(b0) : null;
+      if (bar) {
+        // the end of the bar nearer the label first, then the other end
+        const ends = [];
+        if (bar.y1 - bar.y0 >= bar.x1 - bar.x0) {
+          const dxc = a.rot ? 0 : (bar.x0 + bar.x1) / 2 - (b0.x0 + b0.x1) / 2;
+          const top = [dxc, bar.y0 - 3 - b0.y1], bottom = [dxc, bar.y1 + 3 - b0.y0];
+          ends.push(...(Math.abs(b0.y0 - bar.y0) <= Math.abs(bar.y1 - b0.y1) ? [top, bottom] : [bottom, top]));
+        } else {
+          const dyc = (bar.y0 + bar.y1) / 2 - (b0.y0 + b0.y1) / 2;
+          const right = [bar.x1 + 3 - b0.x0, dyc], left = [bar.x0 - 3 - b0.x1, dyc];
+          ends.push(...(Math.abs(bar.x1 - b0.x1) <= Math.abs(b0.x0 - bar.x0) ? [right, left] : [left, right]));
+        }
+        // clear of the panel edge, of other labels and of every point or line (a replicate
+        // dot at the bar end is data: a value is not printed over it)
+        const end = ends.find(([dx, dy]) => { const cb = annBox(a, dx, dy); return !clashes(a, cb, true).length && onBars(cb) <= 4; });
+        if (end) {
+          a.dx = end[0]; a.dy = end[1]; a.offBar = true;
+          a.cover0 = Math.min(1, onBars(b0) / Math.max(1, (b0.x1 - b0.x0) * (b0.y1 - b0.y0)));
+          placed.push(annBox(a, a.dx, a.dy));
+          continue;
+        }
+      }
+      const obs = clashes(a, b0, false);
+      if (obs.length) {
+        const cands = [];
+        const ex = b0.x1 > r.x + r.w ? r.x + r.w - 2 - b0.x1 : (b0.x0 < r.x ? r.x + 2 - b0.x0 : 0);
+        const ey = b0.y1 > r.y + r.h ? r.y + r.h - 2 - b0.y1 : (b0.y0 < r.y ? r.y + 2 - b0.y0 : 0);
+        if (ex || ey) cands.push([ex, ey]);
+        const real = obs.filter(Boolean);
+        if (real.length) {
+          cands.push([Math.max(...real.map(o => o.x1)) + 4 - b0.x0, 0], [Math.min(...real.map(o => o.x0)) - 4 - b0.x1, 0]);
+          cands.push([0, Math.min(...real.map(o => o.y0)) - 3 - b0.y1], [0, Math.max(...real.map(o => o.y1)) + 3 - b0.y0]);
+        }
+        // the other side of the marks in the label's own row
+        const rowMarks = marks.filter(mk => mk.kind !== "refline").map(markBox).filter(m => m.y0 < b0.y1 && m.y1 > b0.y0);
+        if (rowMarks.length) {
+          cands.push([Math.min(...rowMarks.map(m => m.x0)) - 6 - b0.x1, 0], [Math.max(...rowMarks.map(m => m.x1)) + 6 - b0.x0, 0]);
+        }
+        // right beside the label's own mark, on each side and at each corner
+        const ownB = a.own ? markBox(a.own) : null;
+        if (ownB) {
+          const w = b0.x1 - b0.x0, h = b0.y1 - b0.y0, cx = (ownB.x0 + ownB.x1) / 2, cy = (ownB.y0 + ownB.y1) / 2;
+          for (const [tx, ty] of [[ownB.x1 + 3, cy - h / 2], [ownB.x0 - 3 - w, cy - h / 2], [cx - w / 2, ownB.y0 - 3 - h], [cx - w / 2, ownB.y1 + 3],
+                                  [ownB.x1 + 2, ownB.y0 - 2 - h], [ownB.x0 - 2 - w, ownB.y0 - 2 - h], [ownB.x1 + 2, ownB.y1 + 2], [ownB.x0 - 2 - w, ownB.y1 + 2]]) {
+            cands.push([tx - b0.x0, ty - b0.y0]);
+          }
+        }
+        const g0 = ownB ? boxGap(b0, ownB) : 0, reach = farReach(b0);
+        const bh = b0.y1 - b0.y0 + 3;
+        for (const [dx, dy] of cands.slice()) cands.push([dx, dy - bh], [dx, dy + bh], [dx, dy - 2 * bh], [dx, dy + 2 * bh]);
+        cands.push([0, -bh], [0, bh], [0, -2 * bh], [0, 2 * bh]);
+        // ...unless it would otherwise be cut off at the panel edge: cut text is worse.
+        const bar0 = (ex || ey) ? Infinity : onBars(b0) + 4;
+        // a label centred on a reference line names that line and may step beside it
+        const onRefline = marks.some(mk => mk.kind === "refline" && markDepth(mk, b0) > TOL);
+        // Last resort, only for a label that is cut off or printed over another label:
+        // the nearest spot beside its own mark that is clear of text and of the panel
+        // edge, even if a point or line of another item runs under it.
+        const mustMove = obs.some(o => o === null || placed.includes(o));
+        let best = null;
+        for (const mode of ["strict", "loose", "marks"]) {
+          if (mode === "marks" && !(mustMove && ownB)) break;
+          const strict = mode === "strict";
+          for (const [dx, dy] of cands) {
+            const cb = annBox(a, dx, dy);
+            // a label centred on its mark (a value over a bar) may not slide sideways
+            // by more than half its width: it would read as the next bar's value
+            if (a.align === "center" && Math.abs(dx) > a.w / 2 && !(ex || ey) && !onRefline) continue;
+            // an upright label stands over its own bar or point: it may move up or down, not sideways
+            if (a.rot && Math.abs(dx) > 1 && !ex) continue;
+            // never so far from its own mark that the reader cannot tell what it names
+            // (only the plain move back inside the panel edge is exempt)
+            if (ownB && !(dx === ex && dy === ey && (ex || ey)) && boxGap(cb, ownB) > g0 + reach) continue;
+            if (clashes(a, cb, strict, mode === "marks").length || onBars(cb) > bar0) continue;
+            const d = Math.abs(dx) + Math.abs(dy) * 1.5;
+            if (!best || d < best.d) best = { dx, dy, d };
+          }
+          if (best) break;
+        }
+        if (best) { a.dx = best.dx; a.dy = best.dy; a.orig = b0; moved++; }
+      }
+      placed.push(annBox(a, a.dx, a.dy));
+    }
+    return moved;
+  }
+
+  // ---- Fit check, layer A: measure what was drawn ---------------------------
+  // Every piece of text and every small mark is recorded while it is drawn, so
+  // fitReport() can say which labels overlap, leave the figure, were cut short
+  // or sit on a mark they do not belong to. Nothing here changes the drawing.
+  const fit = { texts: [], marks: [], notes: [], legend: null, markCount: {}, bars: {}, lowContrast: [], smallInBar: [], smallInCell: [] };
+  const FIT_MAX_MARKS_PER_PANEL = 3000;
+  function fitReset() { fit.texts = []; fit.marks = []; fit.notes = []; fit.legend = null; fit.markCount = {}; fit.bars = {}; fit.lowContrast = []; fit.smallInBar = []; fit.smallInCell = []; }
+
+  // Record text exactly as fillText draws it with the current font, alignment and baseline.
+  function recText(role, pIdx, text, x, y, extra) {
+    const m = ctx.measureText(text);
+    const w = m.width;
+    const asc = Number.isFinite(m.actualBoundingBoxAscent) ? m.actualBoundingBoxAscent : 9;
+    const desc = Number.isFinite(m.actualBoundingBoxDescent) ? m.actualBoundingBoxDescent : 3;
+    const al = ctx.textAlign;
+    const lx0 = al === "right" ? -w : (al === "center" ? -w / 2 : 0);
+    const ang = (extra && extra.angle) || 0;
+    const c = Math.cos(ang), sn = Math.sin(ang);
+    const quad = [[lx0, -asc], [lx0 + w, -asc], [lx0 + w, desc], [lx0, desc]]
+      .map(([u, v]) => [x + u * c - v * sn, y + u * sn + v * c]);
+    const xs = quad.map(q => q[0]), ys = quad.map(q => q[1]);
+    const fm = /([\d.]+)px/.exec(ctx.font);
+    const rec = Object.assign({
+      role, panel: pIdx, text: String(text), quad, fpx: fm ? Number(fm[1]) : 0,
+      x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys),
+    }, extra || {});
+    fit.texts.push(rec);
+    return rec;
+  }
+  function recMark(kind, pIdx, x0, y0, x1, y1, pad, layerIdx) {
+    const n = (fit.markCount[pIdx] || 0) + 1;
+    fit.markCount[pIdx] = n;
+    if (n > FIT_MAX_MARKS_PER_PANEL) return;
+    fit.marks.push({ kind, panel: pIdx, x0, y0, x1, y1, pad: pad || 0, layer: layerIdx });
+  }
+
+  function hexNorm(c) {
+    let h = String(c || "").trim().toLowerCase();
+    if (/^#[0-9a-f]{3}$/.test(h)) h = "#" + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
+    return /^#[0-9a-f]{6}/.test(h) ? h.slice(0, 7) : h;
+  }
+  // Colour contrast as WCAG defines it (1 = none, 21 = black on white). Under 3 a
+  // label on a bar is hard to read; the fit check reports it as "low-contrast".
+  const LOW_CONTRAST = 3;
+  const NAMED_RGB = { white: "#ffffff", black: "#000000" };
+  function rgb01(c) {
+    const h = hexNorm(NAMED_RGB[String(c || "").trim().toLowerCase()] || c);
+    return /^#[0-9a-f]{6}$/.test(h) ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255) : null;
+  }
+  function relLum(v) {
+    const q = v.map(u => (u <= 0.03928 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4)));
+    return 0.2126 * q[0] + 0.7152 * q[1] + 0.0722 * q[2];
+  }
+  function contrastRatio(a, b) { const la = relLum(a), lb = relLum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); }
+  function isNeutral(hex) {
+    if (!/^#[0-9a-f]{6}$/.test(hex)) return false;
+    const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+    return Math.max(r, g, b) - Math.min(r, g, b) < 40;
+  }
+
+  // Legend entries a panel can honestly claim: named series, and palette-coloured
+  // points whose colour follows one category column of their own data, one to one.
+  // Auto-names ("Points 3", "Heatmap") are never used as legend text.
+  function paletteCategory(l) {
+    if (l.type !== "scatter" || !l.color || l.color.mode !== "palette" || !l.colorIdx) return null;
+    const pal = l.color.palette || [];
+    if (pal.length > 32 || !l.meta) return null;
+    const names = Object.keys(l.meta).filter(k => l.meta[k] && l.meta[k].kind === "cat");
+    const prefer = /^(series|group|class|category|type|colou?r|fill|cluster|condition|cohort|label)$/i;
+    names.sort((a, b) => (prefer.test(b) ? 1 : 0) - (prefer.test(a) ? 1 : 0));
+    for (const col of names) {
+      const cat = l.meta[col];
+      const c2k = new Map(), k2c = new Map();
+      let ok = true;
+      for (let i = 0; i < l.n && ok; i++) {
+        const ci = l.colorIdx[i], ki = cat.idx[i];
+        if (c2k.has(ci) ? c2k.get(ci) !== ki : (c2k.set(ci, ki), false)) ok = false;
+        if (k2c.has(ki) ? k2c.get(ki) !== ci : (k2c.set(ki, ci), false)) ok = false;
+      }
+      if (!ok || c2k.size < 2 || c2k.size >= l.n) continue;
+      return [...c2k.entries()].sort((a, b) => a[0] - b[0])
+        .map(([ci, ki]) => ({ label: String(cat.dict[ki]), color: hexNorm(pal[ci]), kind: "point", toggle: false }));
+    }
+    return null;
+  }
+  function panelLegendEntries(p) {
+    const out = [], seen = new Set();
+    const add = (e) => { if (e.label && !seen.has(e.label)) { seen.add(e.label); out.push(e); } };
+    // a legend the author drew in the static figure comes first, word for word
+    const layerNames = new Set(p.layers.filter(l => l.label && l.has_label !== false).map(l => String(l.label)));
+    const given = [].concat(Array.isArray(p.legend) ? p.legend : [], Array.isArray(SCENE.legend) ? SCENE.legend : []).filter(Boolean);
+    // keys the figure script added (a ring, a fitted line, "*") come after the named series
+    const late = given.filter(e => e && e.key && e.kind !== "ramp");
+    for (const e of given.filter(e => !late.includes(e)).concat(null, late)) {
+      if (e === null) { addLayers(); continue; }
+      if (!e || !e.label) continue;
+      // a key the figure script wrote: a ring, a dashed line, a sized point, or a text mark such as "*"
+      if (e.kind === "ramp" && Array.isArray(e.ramp) && e.ramp.length > 1) add({ label: String(e.label), color: `ramp:${e.label}`, kind: "ramp", ramp: e.ramp.map(hexNorm), vmin: String(e.vmin ?? ""), vmax: String(e.vmax ?? ""), toggle: false, key: true });
+      else if (e.kind === "glyph" && e.glyph) add({ label: String(e.label), color: `glyph:${e.glyph}`, kind: "glyph", glyph: String(e.glyph), toggle: false, key: true });
+      else if (e.color) add({ label: String(e.label), color: hexNorm(e.color), kind: e.kind || "box", r: Number(e.r) || 0, toggle: layerNames.has(String(e.label)), key: Boolean(e.key) });
+    }
+    function addLayers() {
+     for (const l of p.layers) {
+      if (l.type === "heatmap") continue;
+      if (l.label && l.has_label !== false) {
+        const raw = l.swatch || (l.color && l.color.hex) || (typeof l.color === "string" ? l.color : "") || l.fill
+          || (l.bars && l.bars[0] && l.bars[0].fill) || "#0072b2";
+        add({ label: String(l.label), color: hexNorm(raw), kind: l.type === "line" ? ((l.ls && l.ls !== "solid") ? "dash" : "line") : (l.type === "scatter" ? "point" : "box"), toggle: true });
+      }
+      const cats = paletteCategory(l);
+      if (cats) cats.forEach(add);
+     }
+    }
+    return out;
+  }
+  // Colours a panel uses for its data. Greys from unnamed layers (error bars,
+  // outlines) are left out, and so are bars whose colour only repeats their own
+  // axis position, because the axis already names them.
+  function panelDataColours(p, all) {
+    const set = new Set();
+    const named = (l) => Boolean(l.label && l.has_label !== false);
+    const oneColour = (l) => l.type === "line" || l.type === "polygon"
+      || (l.type === "scatter" && l.color.mode === "single")
+      || (l.type === "bar" && new Set(l.bars.map(b => hexNorm(b.fill))).size === 1);
+    let barsOnly = true;
+    const put = (c, l) => {
+      const h = hexNorm(c);
+      if (!h || (isNeutral(h) && !named(l) && oneColour(l))) return;
+      set.add(h);
+      if (l.type !== "bar") barsOnly = false;
+    };
+    const barPos = new Map(), barCol = new Map();
+    const hasBar = (Array.isArray(p.legend) ? p.legend : []).some(e => e && e.kind === "ramp" && Array.isArray(e.ramp));
+    for (const l of p.layers) {
+      if (!all && l.label && state.hiddenSeries.has(l.label)) continue;
+      // colours read off a colour bar drawn beside this panel are named by that bar
+      if (l.color_scale === "continuous" && hasBar) continue;
+      if (l.type === "line") put(l.color, l);
+      else if (l.type === "scatter") {
+        if (l.color.mode === "single") put(l.color.hex, l);
+        else if ((l.color.palette || []).length <= 32 && l.colorIdx) {
+          const used = new Set(); for (let i = 0; i < l.n; i++) used.add(l.colorIdx[i]);
+          used.forEach(ci => put(l.color.palette[ci], l));
+        }
+      } else if (l.type === "bar") {
+        for (const b of l.bars) {
+          put(b.fill, l);
+          const h = hexNorm(b.fill), pos = `${Math.round(b.x * 1e4)}|${Math.round(b.w * 1e4)}|${p.xticks ? "" : Math.round(b.y * 1e4)}`;
+          if (!barPos.has(pos)) barPos.set(pos, new Set()); barPos.get(pos).add(h);
+          if (!barCol.has(h)) barCol.set(h, new Set()); barCol.get(h).add(pos);
+        }
+      } else if (l.type === "polygon") put(l.fill, l);
+    }
+    const direct = barsOnly && barPos.size > 1
+      && [...barPos.values()].every(v => v.size === 1) && [...barCol.values()].every(v => v.size === 1);
+    return direct ? new Set() : set;
+  }
+
+  function satDepth(a, b) {
+    let depth = Infinity;
+    for (const q of [a, b]) {
+      for (let i = 0; i < 2; i++) {
+        const ex = q[i + 1][0] - q[i][0], ey = q[i + 1][1] - q[i][1];
+        const len = Math.hypot(ex, ey) || 1;
+        const nx = -ey / len, ny = ex / len;
+        let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+        for (const pt of a) { const d = pt[0] * nx + pt[1] * ny; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+        for (const pt of b) { const d = pt[0] * nx + pt[1] * ny; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+        const o = Math.min(a1, b1) - Math.max(a0, b0);
+        if (o <= 0) return 0;
+        depth = Math.min(depth, o);
+      }
+    }
+    return depth;
+  }
+  // How deep a mark (a segment, or a point when both ends are equal) reaches into a box.
+  function markDepth(mk, bx) {
+    const x0 = bx.x0 - mk.pad, y0 = bx.y0 - mk.pad, x1 = bx.x1 + mk.pad, y1 = bx.y1 + mk.pad;
+    let t0 = 0, t1 = 1;
+    const dx = mk.x1 - mk.x0, dy = mk.y1 - mk.y0;
+    const clip = (pp, qq) => {
+      if (pp === 0) return qq >= 0;
+      const r = qq / pp;
+      if (pp < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else { if (r < t0) return false; if (r < t1) t1 = r; }
+      return true;
+    };
+    if (!(clip(-dx, mk.x0 - x0) && clip(dx, x1 - mk.x0) && clip(-dy, mk.y0 - y0) && clip(dy, y1 - mk.y0))) return 0;
+    const tm = (t0 + t1) / 2, mx = mk.x0 + dx * tm, my = mk.y0 + dy * tm;
+    return Math.max(0, Math.min(mx - x0, x1 - mx, my - y0, y1 - my));
+  }
+  function boxGap(a, b) {
+    const gx = Math.max(0, Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1));
+    const gy = Math.max(0, Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1));
+    return Math.hypot(gx, gy);
+  }
+  function markBox(mk) {
+    return { x0: Math.min(mk.x0, mk.x1) - mk.pad, x1: Math.max(mk.x0, mk.x1) + mk.pad,
+             y0: Math.min(mk.y0, mk.y1) - mk.pad, y1: Math.max(mk.y0, mk.y1) + mk.pad };
+  }
+  // The mark a label belongs to: the nearest one that is not a reference line.
+  function ownerMark(t, marks) {
+    let best = null, bestD = Infinity;
+    const bx = t.orig || t;
+    for (const mk of marks) {
+      if (mk.kind === "refline") continue;
+      const d = boxGap(bx, markBox(mk));
+      if (d < bestD) { bestD = d; best = mk; }
+    }
+    return best;
+  }
+
+  const FIT_ROLE = {
+    xtick: "x-axis tick label", ytick: "y-axis tick label", xlabel: "x-axis label", ylabel: "y-axis label",
+    title: "panel title", annotation: "label inside the plot", legend: "legend text", colorbar: "colour-bar text",
+  };
+  function fitReport() {
+    renderAll();
+    const W = state.canvasW, H = state.canvasH, TOL = 1.5;
+    const letter = (i) => (i === null || i === undefined || i < 0) ? "figure" : `Panel ${state.panels[i].letter}`;
+    const findings = [];
+    const texts = fit.texts;
+    // Text drawn inside a plot is clipped to it: only the part inside can touch anything else.
+    const vis = texts.map(t => {
+      if (!t.clip) return t;
+      const r = state.panels[t.panel].rect;
+      return { x0: Math.max(t.x0, r.x), y0: Math.max(t.y0, r.y), x1: Math.min(t.x1, r.x + r.w), y1: Math.min(t.y1, r.y + r.h) };
+    });
+
+    // 1. two pieces of text overlap
+    const groups = new Map();
+    for (let i = 0; i < texts.length; i++) {
+      const a = vis[i];
+      if (a.x1 - a.x0 <= 0 || a.y1 - a.y0 <= 0) continue;
+      for (let j = i + 1; j < texts.length; j++) {
+        const b = vis[j];
+        const ow = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+        const oh = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        if (ow <= TOL || oh <= TOL) continue;
+        if (texts[i].block && texts[i].block === texts[j].block) continue;
+        const d = Math.min(satDepth(texts[i].quad, texts[j].quad), ow, oh);
+        if (d <= TOL) continue;
+        const key = [texts[i].role, texts[i].panel, texts[j].role, texts[j].panel].join("|");
+        const g = groups.get(key) || { pairs: 0, worst: 0, a: null, b: null, at: null };
+        g.pairs++;
+        if (d > g.worst) {
+          g.worst = d; g.a = texts[i]; g.b = texts[j];
+          g.at = { x: Math.round((Math.max(a.x0, b.x0) + Math.min(a.x1, b.x1)) / 2), y: Math.round((Math.max(a.y0, b.y0) + Math.min(a.y1, b.y1)) / 2) };
+        }
+        groups.set(key, g);
+      }
+    }
+    for (const g of groups.values()) {
+      const same = g.a.role === g.b.role && g.a.panel === g.b.panel;
+      const what = same
+        ? `${g.a.role === "annotation" ? "labels inside the plot" : FIT_ROLE[g.a.role] + "s"} overlap each other`
+        : `${FIT_ROLE[g.a.role]} overlaps ${g.a.panel === g.b.panel ? "the" : letter(g.b.panel) + "'s"} ${FIT_ROLE[g.b.role]}`;
+      findings.push({
+        kind: "text-overlap", panel: letter(g.a.panel), px: Math.round(g.worst), pairs: g.pairs, where: g.at,
+        message: `${letter(g.a.panel)}: ${what} ("${g.a.text}" and "${g.b.text}", by ${Math.round(g.worst)} px${g.pairs > 1 ? `; ${g.pairs} pairs` : ""}).`,
+      });
+    }
+
+    // 2. text leaves the figure, is cut off at its panel edge, or runs into another panel
+    const edge = new Map();
+    const addEdge = (key, t, px, msg, kind) => {
+      const g = edge.get(key) || { n: 0, worst: 0, t: null, msg, kind };
+      g.n++; if (px > g.worst) { g.worst = px; g.t = t; }
+      edge.set(key, g);
+    };
+    texts.forEach((t, i) => {
+      if (t.clip) {
+        const r = state.panels[t.panel].rect;
+        const out = Math.max(r.x - t.x0, t.x1 - (r.x + r.w), r.y - t.y0, t.y1 - (r.y + r.h));
+        if (out > TOL) addEdge(`clip|${t.panel}`, t, out, "is cut off at the edge of its panel", "panel-edge");
+        return;
+      }
+      const out = Math.max(-t.x0, t.x1 - W, -t.y0, t.y1 - H);
+      if (out > TOL) addEdge(`fig|${t.role}|${t.panel}`, t, out, "runs past the edge of the figure", "figure-edge");
+      for (const [qi, q] of visiblePanels()) {
+        if (qi === t.panel && t.role !== "legend") continue;
+        const r = q.rect;
+        const ow = Math.min(t.x1, r.x + r.w) - Math.max(t.x0, r.x), oh = Math.min(t.y1, r.y + r.h) - Math.max(t.y0, r.y);
+        if (ow > TOL && oh > TOL) addEdge(`into|${t.role}|${t.panel}|${qi}`, t, Math.min(ow, oh), `runs into the plot area of ${letter(qi)}`, "panel-edge");
+      }
+    });
+    for (const g of edge.values()) {
+      findings.push({
+        kind: g.kind, panel: letter(g.t.panel), px: Math.round(g.worst), pairs: g.n,
+        where: { x: Math.round((g.t.x0 + g.t.x1) / 2), y: Math.round((g.t.y0 + g.t.y1) / 2) },
+        message: `${letter(g.t.panel)}: ${FIT_ROLE[g.t.role]} ${g.msg} ("${g.t.text}", by ${Math.round(g.worst)} px${g.n > 1 ? `; ${g.n} labels` : ""}).`,
+      });
+    }
+
+    // 3. text that was cut short with an ellipsis
+    const cutSeen = new Set();
+    for (const t of texts) {
+      if (!t.truncated) continue;
+      const ck = `${t.role}|${t.panel}|${t.full === null ? t.text : t.full}`;
+      if (cutSeen.has(ck)) continue;
+      cutSeen.add(ck);
+      findings.push({
+        kind: "cut-short", panel: letter(t.panel), px: 0, pairs: 1, where: { x: Math.round(t.x0), y: Math.round(t.y0) },
+        message: t.full === null
+          ? `${letter(t.panel)}: ${FIT_ROLE[t.role]} was already cut short with "…" when the figure was made ("${t.text}"); the full text is not stored, so re-run the figure script with the current code.`
+          : `${letter(t.panel)}: ${FIT_ROLE[t.role]} is cut short with "…" (shows "${t.text}", full text "${t.full}").`,
+      });
+    }
+
+    // Labels side by side with less than 3 px between them (values in neighbouring
+    // heat-map cells that read as one string). Counted, not judged: relayout()
+    // uses the count to prefer a drawing width where they stand apart.
+    let tight = 0;
+    const annT = texts.filter(t => t.role === "annotation");
+    if (annT.length <= 400) {
+      for (let i = 0; i < annT.length; i++) for (let j = i + 1; j < annT.length; j++) {
+        const a = annT[i], b = annT[j];
+        if (a.panel !== b.panel) continue;
+        const vo = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+        if (vo < 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0)) continue;
+        const gap = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
+        if (gap < 3 && gap > -4) tight++;
+      }
+    }
+    // The drawing is shown smaller in a narrow frame; relayout() never lets the
+    // viewer's own 10 px text fall under MIN_TEXT_PX on screen. Reported, not judged.
+    const sized = texts.filter(t => t.fpx > 0 && String(t.text).trim());
+    const minPx = sized.length ? Math.min(...sized.map(t => t.fpx)) * state.scale : 0;
+
+    // 4. a label inside the plot sits on a mark it does not belong to
+    const over = new Map();
+    for (const t of texts) {
+      if (t.role !== "annotation") continue;
+      const marks = fit.marks.filter(mk => mk.panel === t.panel);
+      const own = ownerMark(t, marks);
+      for (const mk of marks) {
+        if (mk === own) continue;
+        const d = markDepth(mk, t);
+        if (d <= TOL) continue;
+        const key = `${t.panel}|${mk.kind}`;
+        const g = over.get(key) || { n: new Set(), worst: 0, t: null, kind: mk.kind };
+        g.n.add(t); if (d > g.worst) { g.worst = d; g.t = t; }
+        over.set(key, g);
+      }
+    }
+    // 4b. a label moved so far that it no longer sits beside the mark it names
+    const farSeen = new Set();
+    for (const t of texts) {
+      if (t.role !== "annotation" || !t.orig) continue;
+      const blk = t.block || null;
+      if (farSeen.has(blk || t)) continue;
+      farSeen.add(blk || t);
+      const own = ownerMark(t, fit.marks.filter(mk => mk.panel === t.panel));   // nearest to where the script put it
+      if (!own) continue;
+      const ob = markBox(own), now = blk ? annBox(blk, blk.dx, blk.dy) : t;
+      const g0 = boxGap(t.orig, ob), g1 = boxGap(now, ob);
+      if (g1 <= g0 + farReach(t.orig)) continue;
+      findings.push({
+        kind: "label-far", panel: letter(t.panel), px: Math.round(g1 - g0), pairs: 1,
+        where: { x: Math.round((now.x0 + now.x1) / 2), y: Math.round((now.y0 + now.y1) / 2) },
+        message: `${letter(t.panel)}: label inside the plot was moved ${Math.round(g1 - g0)} px further from the mark it names ("${blk ? blk.lines.join(" ") : t.text}"); a reader may not tie the two together.`,
+      });
+    }
+    const MARK_WORD = { refline: "a reference line", line: "a line of another item", point: "a point of another item" };
+    for (const g of over.values()) {
+      findings.push({
+        kind: "label-over-mark", panel: letter(g.t.panel), px: Math.round(g.worst), pairs: g.n.size,
+        where: { x: Math.round((g.t.x0 + g.t.x1) / 2), y: Math.round((g.t.y0 + g.t.y1) / 2) },
+        message: `${letter(g.t.panel)}: label inside the plot crosses ${MARK_WORD[g.kind]} ("${g.t.text}", by ${Math.round(g.worst)} px${g.n.size > 1 ? `; ${g.n.size} labels` : ""}).`,
+      });
+    }
+
+    // 5. several colours and no legend for them in the picture
+    const drawn = fit.legend ? fit.legend.colours : {};
+    for (const [pi, p] of visiblePanels()) {
+      const cols = panelDataColours(p);
+      if (cols.size < 2) continue;
+      const have = new Set(drawn[pi] || []);
+      const missing = [...cols].filter(c => !have.has(c));
+      if (!missing.length) continue;
+      const named = panelLegendEntries(p).length;
+      findings.push({
+        kind: "no-legend", panel: letter(pi), px: 0, pairs: missing.length, where: { x: Math.round(p.rect.x), y: Math.round(p.rect.y) },
+        message: `${letter(pi)}: ${cols.size} colours are used and ${missing.length === cols.size ? "the picture has no legend for them" : `${missing.length} of them (${missing.join(", ")}) ${missing.length > 1 ? "are" : "is"} not in the legend`}`
+          + (named || have.size ? "." : (cols.size > 12
+            ? "; this looks like a colour scale, which needs a colour bar, and the figure data carries none."
+            : "; the figure data names no series for them, so the figure script must name them.")),
+      });
+    }
+    // 6. a label printed on a bar or cell in a colour that hardly stands out from it
+    //    (contrast under 3, measured on the colour actually drawn, in either theme)
+    const lowBy = new Map();
+    for (const c of fit.lowContrast) {
+      const g = lowBy.get(c.panel) || { n: 0, worst: null };
+      g.n++; if (!g.worst || c.contrast < g.worst.contrast) g.worst = c;
+      lowBy.set(c.panel, g);
+    }
+    for (const [pi, g] of lowBy) {
+      const w = g.worst, cr = Math.round(w.contrast * 10) / 10;
+      findings.push({
+        kind: "low-contrast", panel: letter(pi), px: 0, pairs: g.n, where: { x: w.x, y: w.y }, contrast: cr,
+        message: `${letter(pi)}: label printed on a bar can hardly be read: its colour ${w.ink} on the bar ${w.bar} has contrast ${cr.toFixed(1)} (under ${LOW_CONTRAST}) ("${w.text}"${g.n > 1 ? `; ${g.n} labels` : ""}).`,
+      });
+    }
+    // 7. a value left inside its bar whose digits are too small to read at this size
+    const smallBy = new Map();
+    for (const c of fit.smallInBar) {
+      const g = smallBy.get(c.panel) || { n: 0, worst: null };
+      g.n++; if (!g.worst || c.px < g.worst.px) g.worst = c;
+      smallBy.set(c.panel, g);
+    }
+    for (const [pi, g] of smallBy) {
+      const w = g.worst;
+      findings.push({
+        kind: "small-in-bar", panel: letter(pi), px: Math.round(w.px * 10) / 10, pairs: g.n, where: { x: w.x, y: w.y },
+        message: `${letter(pi)}: value printed inside a bar is too small to read at this size: its digits are ${w.px.toFixed(1)} px tall on screen (under ${MIN_BAR_DIGIT_PX}) and there was no clear spot beyond the bar end ("${w.text}"${g.n > 1 ? `; ${g.n} values` : ""}).`,
+      });
+    }
+    // 8. a value printed in a heat-map cell whose digits are too small to read at this size
+    //    (reported only: a value in a cell is never moved out of it)
+    const cellBy = new Map();
+    for (const c of fit.smallInCell) {
+      const g = cellBy.get(c.panel) || { n: 0, worst: null };
+      g.n++; if (!g.worst || c.px < g.worst.px) g.worst = c;
+      cellBy.set(c.panel, g);
+    }
+    for (const [pi, g] of cellBy) {
+      const w = g.worst;
+      findings.push({
+        kind: "small-in-cell", panel: letter(pi), px: Math.round(w.px * 10) / 10, pairs: g.n, where: { x: w.x, y: w.y },
+        message: `${letter(pi)}: value printed in a heat-map cell is too small to read at this size: its digits are ${w.px.toFixed(1)} px tall on screen (under ${MIN_BAR_DIGIT_PX}); it stays in its cell ("${w.text}"${g.n > 1 ? `; ${g.n} values` : ""}).`,
+      });
+    }
+    for (const [pi, n] of Object.entries(fit.markCount)) {
+      if (n > FIT_MAX_MARKS_PER_PANEL) fit.notes.push(`${letter(Number(pi))}: ${n} marks; only the first ${FIT_MAX_MARKS_PER_PANEL} were compared with labels.`);
+    }
+    // Labels printed on bars are counted, not judged: authors often put them
+    // there on purpose. The count tells a reviewer where to look.
+    const onBarsByPanel = {};
+    let labelsOnBars = 0, barCover = 0;
+    for (const t of texts) {
+      if (t.role !== "annotation") continue;
+      const area = Math.max(1, (t.x1 - t.x0) * (t.y1 - t.y0));
+      let cov = 0;
+      for (const b of (fit.bars[t.panel] || [])) {
+        const w = Math.min(t.x1, b.x1) - Math.max(t.x0, b.x0), h = Math.min(t.y1, b.y1) - Math.max(t.y0, b.y0);
+        if (w > 0 && h > 0) cov += w * h;
+      }
+      // a value moved off its bar because it was too small counts as where the script put it,
+      // so a smaller drawing is never preferred for having moved values off their bars
+      barCover += t.offBar ? (t.cover0 || 0) : Math.min(1, cov / area);
+      if (cov > 0.25 * area) { onBarsByPanel[t.panel] = (onBarsByPanel[t.panel] || 0) + 1; labelsOnBars++; }
+    }
+    const notes = fit.notes.slice();
+    for (const [pi, n] of Object.entries(onBarsByPanel)) {
+      notes.push(`${letter(Number(pi))}: ${n} label${n > 1 ? "s are" : " is"} printed on a bar or cell (not judged here; check by eye that ${n > 1 ? "they" : "it"} can be read).`);
+    }
+    const byKind = {};
+    for (const f of findings) byKind[f.kind] = (byKind[f.kind] || 0) + 1;
+    return {
+      schema: "lab-figure-fit/v1", stem: SCENE.stem, width: W, height: H, theme: state.theme, embedded: isEmbedded,
+      scale: Math.round(state.scale * 1000) / 1000, min_text_px: Math.round(minPx * 10) / 10,
+      panels: visiblePanels().map(([i, p]) => ({ letter: p.letter, rect: p.rect })),
+      texts: texts.length, marks: fit.marks.length, legend: fit.legend ? fit.legend.summary : [],
+      findings, counts: byKind, notes, labels_on_bars: labelsOnBars, label_bar_cover: Math.round(barCover * 100) / 100, tight_labels: tight, fixes: FIX,
+      label_boxes: texts.filter(t => t.role === "annotation").slice(0, 500)
+        .map(t => ({ panel: letter(t.panel), text: t.text, x0: Math.round(t.x0), y0: Math.round(t.y0), x1: Math.round(t.x1), y1: Math.round(t.y1) })),
+    };
+  }
+
   // ---- Rendering Engine (HiDPI + Adaptive LOD) ---------------------------
   let rafId = null;
   function requestRender() {
@@ -2663,8 +3973,10 @@ __IGV_HTML__
 
   function renderAll() {
     const W = state.canvasW, H = state.canvasH;
+    fitReset();
     ctx.save();
-    ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+    const k = state.dpr * (state.exporting ? 1 : state.scale);
+    ctx.setTransform(k, 0, 0, k, 0, 0);
     ctx.fillStyle = themeColor("--canvas-bg");
     ctx.fillRect(0, 0, W, H);
 
@@ -2730,9 +4042,11 @@ __IGV_HTML__
         if (rl.orient === "h") {
           const py = r.y + r.h - (toScale(rl.value, p.yscale) - sy0) * invDy;
           ctx.moveTo(r.x, py); ctx.lineTo(r.x + r.w, py);
+          if (py >= r.y && py <= r.y + r.h) recMark("refline", pIdx, r.x, py, r.x + r.w, py, rl.lw / 2);
         } else {
           const px = r.x + (toScale(rl.value, p.xscale) - sx0) * invDx;
           ctx.moveTo(px, r.y); ctx.lineTo(px, r.y + r.h);
+          if (px >= r.x && px <= r.x + r.w) recMark("refline", pIdx, px, r.y, px, r.y + r.h, rl.lw / 2);
         }
         ctx.stroke();
         ctx.restore();
@@ -2794,6 +4108,10 @@ __IGV_HTML__
             const py1 = r.y + r.h - (toScale(b.y + b.h, p.yscale) - sy0) * invDy;
             const rx = Math.min(px0, px1), ry = Math.min(py0, py1);
             const rw = Math.max(1, Math.abs(px1 - px0)), rh = Math.max(1, Math.abs(py1 - py0));
+            const pb = fit.bars[pIdx] || (fit.bars[pIdx] = []);
+            // a heat-map cell is drawn as a bar too; a value in a cell stays in its cell
+            const cell = !!l.color_scale || !!(b.meta && b.meta.x_category != null && b.meta.y_category != null);
+            if (pb.length < FIT_MAX_MARKS_PER_PANEL) pb.push({ x0: rx, x1: rx + rw, y0: ry, y1: ry + rh, fill: b.fill, alpha: b.alpha, cell });
             ctx.save();
             ctx.fillStyle = b.fill;
             ctx.globalAlpha = b.alpha;
@@ -2825,6 +4143,12 @@ __IGV_HTML__
               if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
             }
             ctx.stroke();
+            if (n <= 400) {
+              for (let i = 1; i < n; i++) {
+                recMark("line", pIdx, r.x + (sx[i - 1] - sx0) * invDx, r.y + r.h - (sy[i - 1] - sy0) * invDy,
+                  r.x + (sx[i] - sx0) * invDx, r.y + r.h - (sy[i] - sy0) * invDy, l.lw / 2, li);
+              }
+            }
           }
           if (l.marker !== "none" && n <= 20000) {
             ctx.setLineDash([]);
@@ -2934,10 +4258,21 @@ __IGV_HTML__
             }
           }
           ctx.restore();
+          if (n <= FIT_MAX_MARKS_PER_PANEL) {
+            for (let i = 0; i < n; i++) {
+              const vx = sx[i], vy = sy[i];
+              if (vx < xMinS || vx > xMaxS || vy < yMinS || vy > yMaxS) continue;
+              const px = r.x + (vx - sx0) * invDx, py = r.y + r.h - (vy - sy0) * invDy;
+              recMark("point", pIdx, px, py, px, py, singleR !== null ? singleR : radii[i], li);
+            }
+          } else {
+            fit.markCount[pIdx] = (fit.markCount[pIdx] || 0) + n;
+          }
         }
       }
 
-      // Draw panel text annotations
+      // Draw panel text annotations: measure, move the ones that collide, then draw
+      const ann = [];
       for (const t of p.texts) {
         let px, py;
         if (t.coord === "axes") {
@@ -2949,14 +4284,126 @@ __IGV_HTML__
           px = r.x + (svx - sx0) * invDx;
           py = r.y + r.h - (svy - sy0) * invDy;
         }
-        ctx.save();
         const fontPx = Math.max(10, Math.min(16, Math.round(t.size * 1.45)));
-        ctx.font = `${t.italic ? "italic " : ""}${t.bold ? "700 " : ""}${fontPx}px Arial, Helvetica, sans-serif`;
-        ctx.fillStyle = state.theme === "dark" ? textColor : t.color;
-        ctx.globalAlpha = t.alpha;
-        ctx.textAlign = t.ha === "right" ? "right" : (t.ha === "center" ? "center" : "left");
-        ctx.textBaseline = t.va === "top" ? "top" : (t.va === "bottom" ? "bottom" : "middle");
-        ctx.fillText(t.text, px, py);
+        const a = {
+          t, px, py, dx: 0, dy: 0, lh: Math.round(fontPx * 1.2),
+          font: `${t.italic ? "italic " : ""}${t.bold ? "700 " : ""}${fontPx}px Arial, Helvetica, sans-serif`,
+          align: t.ha === "right" ? "right" : (t.ha === "center" ? "center" : "left"),
+          baseline: t.va === "top" ? "top" : (t.va === "bottom" ? "bottom" : "middle"),
+        };
+        // Line breaks written by the author are kept. A one-line label wider
+        // than its panel is broken first where older figures stored " · " for a
+        // line break, then between words.
+        a.lines = String(t.text).split("\n");
+        a.rot = Math.abs((Number(t.angle) || 0) - 90) < 1;
+        // an upright label starts a little clear of the bar end or point it is anchored to
+        if (a.rot) a.py += a.align === "left" ? -3 : (a.align === "right" ? 3 : 0);
+        if (FIX && !a.rot && a.lines.length === 1 && textW(a.lines[0], a.font) > r.w - 8) {
+          a.lines = a.lines[0].split(" · ").flatMap(part => wrapText(part, a.font, Math.max(40, r.w - 8), 1e9).lines);
+        }
+        ctx.save();
+        ctx.font = a.font;
+        ctx.textBaseline = a.lines.length > 1 ? "middle" : a.baseline;
+        const m = ctx.measureText(a.lines[0]);
+        // the height of a digit on the drawing: 0.716 of the font size in Arial and Helvetica
+        // (taken from the font size, not measured: browsers round glyph bounds to whole pixels)
+        a.digit = DIGIT_EM * fontPx;
+        a.w = Math.max(...a.lines.map(ln => textW(ln, a.font)));
+        if (a.lines.length > 1) {
+          const hTot = a.lines.length * a.lh;
+          a.asc = a.baseline === "top" ? 0 : (a.baseline === "bottom" ? hTot : hTot / 2);
+          a.desc = hTot - a.asc;
+        } else {
+          a.asc = Number.isFinite(m.actualBoundingBoxAscent) ? m.actualBoundingBoxAscent : 9;
+          a.desc = Number.isFinite(m.actualBoundingBoxDescent) ? m.actualBoundingBoxDescent : 3;
+        }
+        ctx.restore();
+        ann.push(a);
+      }
+      if (FIX) {
+        const nMoved = placeAnnotations(ann, pIdx, r);
+        if (nMoved) fit.notes.push(`Panel ${p.letter}: ${nMoved} label${nMoved > 1 ? "s" : ""} inside the plot moved to clear other marks or labels.`);
+        const nOff = ann.filter(a => a.offBar).length;
+        if (nOff) fit.notes.push(`Panel ${p.letter}: ${nOff} value${nOff > 1 ? "s" : ""} too small to read inside ${nOff > 1 ? "their bars" : "its bar"} at this size ${nOff > 1 ? "were" : "was"} put just beyond the bar end.`);
+      }
+      for (const a of ann) {
+        ctx.save();
+        ctx.font = a.font;
+        // In the dark theme labels take the theme's text colour, except a label printed
+        // on a bar: its own colour was chosen to be read on that bar, which keeps its fill.
+        let ink = a.t.color;
+        const bx = annBox(a, a.dx, a.dy);
+        let cov = 0, under = null, most = 0;
+        for (const b of (fit.bars[pIdx] || [])) {
+          const w = Math.min(bx.x1, b.x1) - Math.max(bx.x0, b.x0), h = Math.min(bx.y1, b.y1) - Math.max(bx.y0, b.y0);
+          if (w > 0 && h > 0) { cov += w * h; if (w * h > most) { most = w * h; under = b; } }
+        }
+        const onBar = cov >= 0.35 * (bx.x1 - bx.x0) * (bx.y1 - bx.y0);   // a label taller than its thin bar is still on it
+        // The bar as the reader sees it: see-through bars are blended with the background.
+        const bg = rgb01(themeColor("--canvas-bg")), bar = onBar && under && under.fill ? rgb01(under.fill) : null;
+        const al = bar && Number.isFinite(under.alpha) ? under.alpha : 1;
+        const seen = bar && bg ? bar.map((u, i) => u * al + bg[i] * (1 - al)) : null;
+        if (state.theme === "dark") {
+          if (!onBar) ink = textColor;
+          else if (seen && rgb01(ink) && contrastRatio(rgb01(ink), seen) < LOW_CONTRAST) {
+            // The bar is see-through over the dark background, so it is darker than in
+            // the light theme: when the label's own colour no longer stands out from
+            // it (contrast under 3), white or near-black is used, whichever reads better.
+            const white = [1, 1, 1], dark = rgb01("#0f172a");
+            ink = contrastRatio(white, seen) >= contrastRatio(dark, seen) ? "#ffffff" : "#0f172a";
+          }
+        }
+        // a value moved off its bar: its own colour was chosen for that bar
+        if (a.offBar) ink = textColor;
+        // a value left inside its bar with digits too small to read at this size
+        if (onBar && under && !under.cell && a.digit * state.scale < MIN_BAR_DIGIT_PX) {
+          fit.smallInBar.push({ panel: pIdx, text: a.lines.join(" "), px: a.digit * state.scale,
+                                x: Math.round((bx.x0 + bx.x1) / 2), y: Math.round((bx.y0 + bx.y1) / 2) });
+        }
+        // a value printed in a heat-map cell stays in its cell at every size; one whose digits
+        // are too small to read at this size is reported, never moved (text without digits is not a value)
+        if (onBar && under && under.cell && a.digit * state.scale < MIN_BAR_DIGIT_PX && /\d/.test(a.lines.join(" "))) {
+          fit.smallInCell.push({ panel: pIdx, text: a.lines.join(" "), px: a.digit * state.scale,
+                                 x: Math.round((bx.x0 + bx.x1) / 2), y: Math.round((bx.y0 + bx.y1) / 2) });
+        }
+        // In either theme, a label on a bar whose colour, as drawn, hardly stands out
+        // from that bar is reported (the light theme keeps the colour the script chose).
+        if (seen && rgb01(ink)) {
+          const c = contrastRatio(rgb01(ink), seen);
+          if (c < LOW_CONTRAST) fit.lowContrast.push({ panel: pIdx, text: a.lines.join(" "), contrast: c, ink: hexNorm(ink), bar: hexNorm(under.fill),
+                                                       x: Math.round((bx.x0 + bx.x1) / 2), y: Math.round((bx.y0 + bx.y1) / 2) });
+        }
+        ctx.fillStyle = ink;
+        ctx.globalAlpha = a.t.alpha;
+        ctx.textAlign = a.align;
+        const x = a.px + a.dx, y = a.py + a.dy;
+        if (a.rot) {
+          ctx.translate(x, y);
+          ctx.rotate(-Math.PI / 2);
+          ctx.textBaseline = "middle";
+          const one = a.lines.length === 1;
+          if (one) ctx.textBaseline = a.baseline;
+          a.lines.forEach((ln, k) => {
+            const v = one ? 0 : -a.asc + (k + 0.5) * a.lh;
+            ctx.fillText(ln, 0, v);
+            const extra = { clip: true, angle: -Math.PI / 2 };
+            if (a.orig) extra.orig = a.orig;
+            if (a.offBar) { extra.offBar = true; extra.cover0 = a.cover0; }
+            if (!one) extra.block = a;
+            recText("annotation", pIdx, ln, x + v, y, extra);
+          });
+        } else if (a.lines.length === 1) {
+          ctx.textBaseline = a.baseline;
+          ctx.fillText(a.lines[0], x, y);
+          recText("annotation", pIdx, a.lines[0], x, y, { clip: true, ...(a.orig ? { orig: a.orig } : {}), ...(a.offBar ? { offBar: true, cover0: a.cover0 } : {}) });
+        } else {
+          ctx.textBaseline = "middle";
+          a.lines.forEach((ln, k) => {
+            const ly = y - a.asc + (k + 0.5) * a.lh;
+            ctx.fillText(ln, x, ly);
+            recText("annotation", pIdx, ln, x, ly, { clip: true, block: a, ...(a.orig ? { orig: a.orig } : {}), ...(a.offBar ? { offBar: true, cover0: a.cover0 } : {}) });
+          });
+        }
         ctx.restore();
       }
 
@@ -2968,7 +4415,10 @@ __IGV_HTML__
           if (m.panelIdx === pIdx && (m.kind === "scatter" || m.kind === "line")) panelPts++;
         }
         const denseLink = panelPts > 400;
-        let drawnRings = 0;
+        // strong marks in the chosen panel (or everywhere when none was chosen), fainter elsewhere
+        // (also everywhere when the name is nowhere in the chosen panel, so no mark is lost)
+        const strong = state.markPanel === null || state.markPanel === pIdx || chosenPanelMark() === "none";
+        let drawnRings = 0, drawnAny = false;
         const maxRings = denseLink ? 1500 : 4000;
         const step = denseLink && panelPts > maxRings ? Math.max(1, Math.floor(panelPts / maxRings)) : 1;
         let seenPt = 0;
@@ -2982,13 +4432,9 @@ __IGV_HTML__
             const px = r.x + (l.sx[m.idx] - sx0) * invDx;
             const py = r.y + r.h - (l.sy[m.idx] - sy0) * invDy;
             if (px < r.x - 10 || px > r.x + r.w + 10 || py < r.y - 10 || py > r.y + r.h + 10) continue;
-            ctx.strokeStyle = highlightColor;
-            ctx.globalAlpha = denseLink ? 0.55 : 0.95;
-            ctx.lineWidth = denseLink ? 1.25 : 1.9;
-            ctx.beginPath();
-            ctx.arc(px, py, denseLink ? 3.5 : 5.5, 0, Math.PI * 2);
-            ctx.stroke();
-            drawnRings++;
+            strokeMark(() => { ctx.beginPath(); ctx.arc(px, py, denseLink ? 3.5 : 5.5, 0, Math.PI * 2); ctx.stroke(); },
+              strong, denseLink ? 1.25 : 2.1, denseLink);
+            drawnRings++; drawnAny = true;
           } else if (m.kind === "bar") {
             const b = l.bars[m.idx];
             if (!b) continue;
@@ -2996,10 +4442,8 @@ __IGV_HTML__
             const bx1 = r.x + (toScale(b.x + b.w, p.xscale) - sx0) * invDx;
             const by0 = r.y + r.h - (toScale(b.y, p.yscale) - sy0) * invDy;
             const by1 = r.y + r.h - (toScale(b.y + b.h, p.yscale) - sy0) * invDy;
-            ctx.globalAlpha = 1.0;
-            ctx.strokeStyle = highlightColor;
-            ctx.lineWidth = 2.8;
-            ctx.strokeRect(Math.min(bx0, bx1), Math.min(by0, by1), Math.abs(bx1 - bx0), Math.abs(by1 - by0));
+            strokeMark(() => ctx.strokeRect(Math.min(bx0, bx1), Math.min(by0, by1), Math.abs(bx1 - bx0), Math.abs(by1 - by0)), strong, 2.8);
+            drawnAny = true;
           } else if (m.kind === "heatmap_row" || m.kind === "heatmap_col") {
             const e = l.extent;
             const xA = r.x + (toScale(e[0], p.xscale) - sx0) * invDx;
@@ -3008,18 +4452,16 @@ __IGV_HTML__
             const yB = r.y + r.h - (toScale(e[3], p.yscale) - sy0) * invDy;
             const dx0 = Math.min(xA, xB), dw = Math.abs(xB - xA);
             const dy0 = Math.min(yA, yB), dh = Math.abs(yB - yA);
-            ctx.globalAlpha = 1.0;
-            ctx.strokeStyle = highlightColor;
-            ctx.lineWidth = 2.6;
             if (m.kind === "heatmap_row") {
               const rowH = dh / Math.max(1, l.rows);
               const ry = l.origin === "lower" ? (dy0 + dh - (m.idx + 1) * rowH) : (dy0 + m.idx * rowH);
-              ctx.strokeRect(dx0 + 1, ry + 1, Math.max(2, dw - 2), Math.max(2, rowH - 2));
+              strokeMark(() => ctx.strokeRect(dx0 + 1, ry + 1, Math.max(2, dw - 2), Math.max(2, rowH - 2)), strong, 2.6);
             } else {
               const colW = dw / Math.max(1, l.cols);
               const cx = dx0 + m.idx * colW;
-              ctx.strokeRect(cx + 1, dy0 + 1, Math.max(2, colW - 2), Math.max(2, dh - 2));
+              strokeMark(() => ctx.strokeRect(cx + 1, dy0 + 1, Math.max(2, colW - 2), Math.max(2, dh - 2)), strong, 2.6);
             }
+            drawnAny = true;
           }
         }
         ctx.restore();
@@ -3147,66 +4589,112 @@ __IGV_HTML__
       ctx.restore(); // end clip
 
       // Draw L-spines (bottom & left) + active panel subtle accent
-      ctx.strokeStyle = (pIdx === state.activePanelIdx && state.panels.length > 1) ? accentColor : axisColor;
-      ctx.lineWidth = (pIdx === state.activePanelIdx && state.panels.length > 1) ? 1.5 : 1.1;
+      const accentSpine = pIdx === state.activePanelIdx && state.panels.length > 1 && !state.exporting;
+      ctx.strokeStyle = accentSpine ? accentColor : axisColor;
+      ctx.lineWidth = accentSpine ? 1.5 : 1.1;
       ctx.beginPath();
       ctx.moveTo(r.x, r.y); ctx.lineTo(r.x, r.y + r.h); ctx.lineTo(r.x + r.w, r.y + r.h);
       ctx.stroke();
 
-      // Tick marks & labels
+      // Tick marks & labels (plans come from the same functions the layout used)
       ctx.fillStyle = axisColor;
       ctx.strokeStyle = axisColor;
       ctx.lineWidth = 1;
-      ctx.font = "11px Arial, Helvetica, sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      for (const t of xTicks) {
-        const px = r.x + (toScale(t.val, p.xscale) - sx0) * invDx;
-        if (px < r.x - 2 || px > r.x + r.w + 2) continue;
-        ctx.beginPath(); ctx.moveTo(px, r.y + r.h); ctx.lineTo(px, r.y + r.h + 4); ctx.stroke();
-        ctx.fillText(t.label, px, r.y + r.h + 6);
-      }
+      const xtk = ticksOf(p, r, "x"), ytk = ticksOf(p, r, "y");
+      const xtP = xTickPlan(p, r, xtk), ytP = yTickPlan(p, r, ytk);
+      ctx.font = xtP.font;
+      xtk.forEach((t, i) => {
+        if (t.px < r.x - 2 || t.px > r.x + r.w + 2) return;
+        ctx.beginPath(); ctx.moveTo(t.px, r.y + r.h); ctx.lineTo(t.px, r.y + r.h + 4); ctx.stroke();
+        if (!xtP.show[i]) return;
+        if (xtP.mode === "rot") {
+          const lab = xtP.labels[i];
+          ctx.save();
+          ctx.translate(t.px, r.y + r.h + 7);
+          ctx.rotate(xtP.angle);
+          ctx.textAlign = "right";
+          ctx.textBaseline = "middle";
+          ctx.fillText(lab, 0, 0);
+          recText("xtick", pIdx, lab, t.px, r.y + r.h + 7,
+            lab !== t.label ? { angle: xtP.angle, truncated: true, full: t.label }
+              : { angle: xtP.angle, truncated: t.srcCut, full: null });
+          ctx.restore();
+        } else {
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          const lines = xtP.mode === "wrap" ? xtP.lines[i] : [t.label];
+          lines.forEach((ln, k) => {
+            ctx.fillText(ln, t.px, r.y + r.h + 6 + k * 13);
+            recText("xtick", pIdx, ln, t.px, r.y + r.h + 6 + k * 13, (t.srcCut && k === lines.length - 1) ? { truncated: true, full: null } : null);
+          });
+        }
+      });
+      if (p.xticks && xtP.shown < xtP.total) fit.notes.push(`Panel ${p.letter}: ${xtP.shown} of ${xtP.total} x-axis tick labels are drawn (too close together); the rest appear when zoomed in.`);
+      const ylP = p.ylabel ? yLabelPlan(p, r) : null;
+      const ylBlock = ylP ? 7 + ylP.lines.length * 14 : 0;
+      const yMaxW = FIX ? Math.max(30, (p.leftRoom ?? (r.x - 4)) - 7 - ylBlock) : Infinity;
+      let yDrawnW = 0;
+      ctx.font = ytP.font;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
-      for (const t of yTicks) {
-        const py = r.y + r.h - (toScale(t.val, p.yscale) - sy0) * invDy;
-        if (py < r.y - 2 || py > r.y + r.h + 2) continue;
-        ctx.beginPath(); ctx.moveTo(r.x - 4, py); ctx.lineTo(r.x, py); ctx.stroke();
-        ctx.fillText(t.label, r.x - 7, py);
-      }
+      ytk.forEach((t, i) => {
+        if (t.px < r.y - 2 || t.px > r.y + r.h + 2) return;
+        ctx.beginPath(); ctx.moveTo(r.x - 4, t.px); ctx.lineTo(r.x, t.px); ctx.stroke();
+        if (!ytP.show[i]) return;
+        const lab = FIX ? cutText(t.label, ytP.font, yMaxW) : t.label;
+        yDrawnW = Math.max(yDrawnW, textW(lab, ytP.font));
+        ctx.fillText(lab, r.x - 7, t.px);
+        recText("ytick", pIdx, lab, r.x - 7, t.px, lab !== t.label ? { truncated: true, full: t.label } : (t.srcCut ? { truncated: true, full: null } : null));
+      });
+      if (p.yticks && ytP.shown < ytP.total) fit.notes.push(`Panel ${p.letter}: ${ytP.shown} of ${ytP.total} y-axis tick labels are drawn (too close together); the rest appear when zoomed in.`);
 
       // Axis labels & panel title
       ctx.fillStyle = textColor;
-      ctx.font = "600 12px Arial, Helvetica, sans-serif";
       if (p.xlabel) {
+        const xlP = xLabelPlan(p, r);
+        const lh = Math.round(xlP.px * 1.2);
+        ctx.font = xlP.font;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
-        ctx.fillText(p.xlabel, r.x + r.w / 2, r.y + r.h + 23);
+        xlP.lines.forEach((ln, k) => {
+          const y = r.y + r.h + 6 + xtP.h + 4 + k * lh;
+          ctx.fillText(ln, r.x + r.w / 2, y);
+          recText("xlabel", pIdx, ln, r.x + r.w / 2, y, (xlP.truncated && ln.endsWith("…")) ? { truncated: true, full: xlP.full } : null);
+        });
       }
-      if (p.ylabel) {
-        ctx.save();
-        ctx.translate(r.x - 44, r.y + r.h / 2);
-        ctx.rotate(-Math.PI / 2);
-        ctx.textAlign = "center";
-        ctx.textBaseline = "top";
-        ctx.fillText(p.ylabel, 0, 0);
-        ctx.restore();
+      if (ylP) {
+        ctx.font = ylP.font;
+        const n = ylP.lines.length;
+        const right = FIX ? r.x - 7 - yDrawnW - 7 : r.x - 32;
+        ylP.lines.forEach((ln, k) => {
+          const cx = right - (n - 1 - k) * 14 - 6;
+          ctx.save();
+          ctx.translate(cx, r.y + r.h / 2);
+          ctx.rotate(-Math.PI / 2);
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(ln, 0, 0);
+          recText("ylabel", pIdx, ln, cx, r.y + r.h / 2,
+            (ylP.truncated && ln.endsWith("…")) ? { angle: -Math.PI / 2, truncated: true, full: ylP.full } : { angle: -Math.PI / 2 });
+          ctx.restore();
+        });
       }
-      if (p.title || state.panels.length > 1) {
+      const ttP = titlePlan(p, r);
+      if (ttP) {
+        const lh = Math.round(ttP.px * 1.2), n = ttP.lines.length;
+        ctx.font = ttP.font;
         ctx.textAlign = "left";
         ctx.textBaseline = "bottom";
-        ctx.font = "700 12.5px Arial, Helvetica, sans-serif";
-        let heading = state.panels.length > 1 ? `${p.letter}. ${p.title || ""}`.trim() : p.title;
-        const maxTitleW = state.panels.length > 1 ? Math.max(36, r.w - 30) : Math.max(60, r.w);
-        if (ctx.measureText(heading).width > maxTitleW) {
-          while (heading.length > 3 && ctx.measureText(heading + "…").width > maxTitleW) {
-            heading = heading.slice(0, -1);
-          }
-          heading += "…";
-        }
-        ctx.fillText(heading, r.x, r.y - 7);
+        ttP.lines.forEach((ln, k) => {
+          const y = r.y - 7 - (n - 1 - k) * lh;
+          ctx.fillText(ln, r.x, y);
+          recText("title", pIdx, ln, r.x, y, (ttP.truncated && ln.endsWith("…")) ? { truncated: true, full: ttP.full } : null);
+        });
       }
     }
+
+    drawMarkFrame();
+    drawLegends(textColor);
 
     // Draw Colorbars (when not maximized)
     if (state.maximizedPanelIdx === null) {
@@ -3233,12 +4721,15 @@ __IGV_HTML__
         ctx.textBaseline = "middle";
         ctx.fillText(fmtNum(cb.vmax), r.x + r.w + 5, r.y + 4);
         ctx.fillText(fmtNum(cb.vmin), r.x + r.w + 5, r.y + r.h - 4);
+        recText("colorbar", null, fmtNum(cb.vmax), r.x + r.w + 5, r.y + 4);
+        recText("colorbar", null, fmtNum(cb.vmin), r.x + r.w + 5, r.y + r.h - 4);
         if (cb.label) {
           ctx.save();
           ctx.translate(r.x + r.w + 36, r.y + r.h / 2);
           ctx.rotate(-Math.PI / 2);
           ctx.textAlign = "center";
           ctx.fillText(cb.label, 0, 0);
+          recText("colorbar", null, cb.label, r.x + r.w + 36, r.y + r.h / 2, { angle: -Math.PI / 2 });
           ctx.restore();
         }
       }
@@ -3612,6 +5103,7 @@ __IGV_HTML__
     state.selected = null;
     state.pins = [];
     state.linkedTokens = [];
+    state.markPanel = null;
     state.linkedMatches = [];
     state.linkedSource = "";
     state.brushedPoints = [];
@@ -3624,7 +5116,7 @@ __IGV_HTML__
     searchBox.value = "";
     searchCountEl.textContent = "";
     focusMatchesBtn.style.display = "none";
-    computePanelRects();
+    relayout();
     requestRender();
     showToast("View reset");
   }
@@ -3762,21 +5254,31 @@ __IGV_HTML__
   }
 
   // ---- Exports (PNG 2x & CSV of Visible/Pinned Points) --------------------
-  function exportPng() {
-    const prevDpr = state.dpr;
-    if (prevDpr < 2) {
-      state.dpr = 2;
-      canvas.width = Math.round(state.canvasW * 2);
-      canvas.height = Math.round(state.canvasH * 2);
-      renderAll();
-    }
+  // The exported picture is the drawing itself at 2x, legend included. A series
+  // the reader has hidden is left out of the legend and named in a note.
+  function exportPngDataUrl() {
+    const prevDpr = state.dpr, prevHover = state.hovered;
+    state.exporting = true;
+    state.hovered = null;
+    state.dpr = Math.max(2, prevDpr);
+    canvas.width = Math.round(state.canvasW * state.dpr);
+    canvas.height = Math.round(state.canvasH * state.dpr);
+    computePanelRects();
+    renderAll();
     const url = canvas.toDataURL("image/png");
-    if (prevDpr < 2) {
-      state.dpr = prevDpr;
-      canvas.width = Math.round(state.canvasW * prevDpr);
-      canvas.height = Math.round(state.canvasH * prevDpr);
-      renderAll();
-    }
+    state.lastExportLegend = fit.legend ? fit.legend.summary : [];
+    state.exporting = false;
+    state.hovered = prevHover;
+    state.dpr = prevDpr;
+    canvas.width = Math.round(state.canvasW * state.scale * prevDpr);
+    canvas.height = Math.round(state.canvasH * state.scale * prevDpr);
+    computePanelRects();
+    renderAll();
+    return url;
+  }
+
+  function exportPng() {
+    const url = exportPngDataUrl();
     const a = document.createElement("a");
     a.href = url;
     a.download = `${SCENE.stem}_interactive.png`;
@@ -3848,7 +5350,7 @@ __IGV_HTML__
   // ---- Canvas Pointer Events ----------------------------------------------
   function canvasPos(e) {
     const rect = canvas.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    return { x: (e.clientX - rect.left) / state.scale, y: (e.clientY - rect.top) / state.scale };
   }
 
   canvas.addEventListener("wheel", (e) => {
@@ -3919,6 +5421,9 @@ __IGV_HTML__
     }
 
     // Hover hit test + accurate context-aware cursor
+    const onLegend = legendHitAt(pos);
+    canvas.style.cursor = onLegend ? "pointer" : "";
+    canvas.title = onLegend ? "Click to show or hide this series" : "";
     const inPanel = panelAt(pos.x, pos.y) >= 0;
     const hit = inPanel ? hitTest(pos.x, pos.y) : null;
     const changed = (hit?.pointIdx !== state.hovered?.pointIdx) || (hit?.layerIdx !== state.hovered?.layerIdx) || (hit?.panelIdx !== state.hovered?.panelIdx);
@@ -3987,6 +5492,23 @@ __IGV_HTML__
       }
       requestRender();
     }
+  });
+
+  function legendHitAt(pos) {
+    for (const h of state.legendHits || []) {
+      if (pos.x >= h.x0 && pos.x <= h.x1 && pos.y >= h.y0 && pos.y <= h.y1) return h;
+    }
+    return null;
+  }
+  function toggleSeries(label, hide) {
+    const off = hide === undefined ? !state.hiddenSeries.has(label) : Boolean(hide);
+    if (off) state.hiddenSeries.add(label); else state.hiddenSeries.delete(label);
+    computePanelRects();
+    requestRender();
+  }
+  canvas.addEventListener("click", (e) => {
+    const hit = legendHitAt(canvasPos(e));
+    if (hit) toggleSeries(hit.label);
   });
 
   canvas.addEventListener("pointerleave", () => {
@@ -4089,7 +5611,7 @@ __IGV_HTML__
     else if (e.key === "Escape") {
       if (typeof igvState !== "undefined" && igvState.open && typeof closeIgvDrawer === "function") {
         closeIgvDrawer();
-      } else if (state.maximizedPanelIdx !== null) { state.maximizedPanelIdx = null; computePanelRects(); requestRender(); }
+      } else if (state.maximizedPanelIdx !== null) { state.maximizedPanelIdx = null; relayout(); requestRender(); }
       else if (state.selected || state.pins.length || state.linkedMatches.length || state.brushedPoints.length) {
         state.selected = null;
         state.pins = [];
@@ -4114,13 +5636,76 @@ __IGV_HTML__
     }
     lastNarrow = nowNarrow;
     const rect = stageEl.getBoundingClientRect();
-    state.canvasW = Math.max(200, Math.floor(rect.width));
-    state.canvasH = Math.max(180, Math.floor(rect.height));
+    state.stageW = Math.max(200, Math.floor(rect.width));
+    state.stageH = Math.max(180, Math.floor(rect.height));
     state.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(state.canvasW * state.dpr);
-    canvas.height = Math.round(state.canvasH * state.dpr);
-    computePanelRects();
+    relayout();
     renderAll();
+  }
+
+  // ---- A frame too narrow for the figure --------------------------------
+  // Below DESIGN_W px the figure is first laid out at the frame's own width.
+  // If its labels do not fit there, it is laid out on a wider drawing and the
+  // whole drawing is shown smaller (as a picture would be), but never so small
+  // that 10 px text falls under MIN_TEXT_PX on screen. Layout, hit-testing and
+  // the fit report all work in the drawing's own px; only the pointer position
+  // and the panel buttons are converted.
+  function setDrawingWidth(D) {
+    const sw = state.stageW, sh = state.stageH;
+    const s = Math.min(1, sw / D);
+    state.scale = s;
+    state.canvasW = s === 1 ? sw : D;
+    state.canvasH = s === 1 ? sh : Math.round(sh * D / sw);
+    canvas.width = Math.round(sw * state.dpr);
+    canvas.height = Math.round(sh * state.dpr);
+  }
+  function relayout() {
+    if (!state.stageW) { computePanelRects(); return; }
+    const sw = state.stageW, sh = state.stageH;
+    let D = sw;
+    if (FIX && sw < DESIGN_W && state.maximizedPanelIdx === null) {
+      const key = `${sw}x${sh}`;
+      if (state.drawingMemo && state.drawingMemo.key === key) D = state.drawingMemo.D;
+      else {
+        const maxD = Math.min(DESIGN_W, Math.floor(sw / SCALE_FLOOR));
+        let cands = [sw, 660, 720, 760, 800, 830, DESIGN_W].filter(d => d >= sw && d <= maxD);
+        if (!cands.includes(maxD)) cands.push(maxD);
+        if ((SCENE.total_points || 0) > 50000) cands = [sw, maxD];      // each trial draws the figure once
+        // A width passes when nothing overlaps or is cut, labels do not lie further
+        // on bars than at the widest drawing (a note pushed onto a bar is not a
+        // finding, but it is not what the author composed either), and no more
+        // labels stand closer than 3 px side by side than at the widest drawing.
+        // A value left too small inside its bar (small-in-bar) only breaks a tie: a width
+        // where labels are crowded onto bars or each other is worse than one small value.
+        // A value too small in a heat-map cell (small-in-cell) breaks a tie after that.
+        const trial = (d) => {
+          setDrawingWidth(d);
+          computePanelRects();
+          const rep = fitReport();
+          // colour findings do not depend on the drawing width, so they do not steer it
+          const f = rep.findings.filter(f => f.kind !== "no-legend" && f.kind !== "low-contrast");
+          const small = f.filter(f => f.kind === "small-in-bar").length;
+          const cell = f.filter(f => f.kind === "small-in-cell").length;
+          return { n: f.length - small - cell, small, cell, onBars: rep.label_bar_cover, tight: rep.tight_labels };
+        };
+        const ref = trial(maxD);
+        let best = { d: maxD, score: ref.n, small: ref.small, cell: ref.cell };
+        for (const d of cands) {
+          if (d === maxD) continue;
+          const t = trial(d);
+          const score = t.n + (t.onBars > ref.onBars + 0.15 ? 1 : 0) + (t.tight > ref.tight ? 1 : 0);
+          const better = score !== best.score ? score < best.score
+            : t.small !== best.small ? t.small < best.small
+            : t.cell !== best.cell ? t.cell < best.cell : d < best.d;
+          if (better) best = { d, score, small: t.small, cell: t.cell };
+          if (!score && !t.small && !t.cell) break;
+        }
+        D = best.d;
+        state.drawingMemo = { key, D };
+      }
+    }
+    setDrawingWidth(D);
+    computePanelRects();
   }
   window.addEventListener("resize", resizeCanvas);
 
@@ -4152,6 +5737,30 @@ __IGV_HTML__
     resetAll,
     runSearch,
     selectByToken: (tok) => { applyLinkedTokens([tok], "api", true); requestRender(); return state.linkedMatches.length; },
+    markByName: (names, panel) => { const n = markByName(names, "api", panel); requestRender(); return n; },
+    markSummary: () => markSummary(),
+    isReady: () => state.ready === true,
+    fitReport,
+    // Where the drawing is on screen (the drawing is shown smaller in a narrow frame).
+    scale: () => state.scale,
+    screenOfData: (panelIdx, x, y) => {
+      const p = state.panels[panelIdx], b = canvas.getBoundingClientRect();
+      return { x: b.left + dataToScreenX(p, toScale(x, p.xscale)) * state.scale, y: b.top + dataToScreenY(p, toScale(y, p.yscale)) * state.scale };
+    },
+    legendTargets: () => {
+      const b = canvas.getBoundingClientRect();
+      return (state.legendHits || []).map(h => ({ label: h.label, x: b.left + (h.x0 + h.x1) / 2 * state.scale, y: b.top + (h.y0 + h.y1) / 2 * state.scale }));
+    },
+    hiddenSeries: () => [...state.hiddenSeries],
+    exportPngDataUrl,
+    lastExportLegend: () => state.lastExportLegend || [],
+    setHiddenSeries: (labels) => {
+      state.hiddenSeries = new Set(labels || []);
+      computePanelRects();
+      renderAll();
+      return state.hiddenSeries.size;
+    },
+    setTheme: (theme) => { state.theme = theme; document.documentElement.setAttribute("data-theme", theme); renderAll(); return state.theme; },
     brushRectData: (panelIdx, x0, x1, y0, y1) => { executeBrush(panelIdx, x0, x1, y0, y1); return state.brushedPoints.length; },
     clickNearestToData: (panelIdx, dataX, dataY) => {
       const p = state.panels[panelIdx];
@@ -4196,6 +5805,24 @@ def render_scene_html(scene: dict[str, Any]) -> str:
         .replace("__IGV_HTML__", igv_html)
         .replace("__IGV_JS__", igv_js)
     )
+
+
+def scene_from_html(html_text: str) -> dict[str, Any]:
+    """Read the figure data (the "scene") back out of an interactive figure page.
+
+    Parameters: ``html_text`` -- the text of a figure HTML written by this module.
+    Returns: the scene dictionary, ready for :func:`render_scene_html`.
+
+    Example::
+
+        scene = scene_from_html(open("figures/html/volcano.html").read())
+        open("volcano_remade.html", "w").write(render_scene_html(scene))
+    """
+    m = re.search(r'<script id="figure-scene" type="application/json">', html_text)
+    if m is None:
+        raise ValueError("no embedded figure-scene JSON: not a lab-figure-format interactive figure")
+    scene, _ = json.JSONDecoder().raw_decode(html_text, m.end())
+    return scene
 
 
 def export_interactive_html(
@@ -4322,16 +5949,25 @@ def _cli() -> int:
     """CLI bridge so R/other scripts can compile a scene JSON into standalone HTML."""
     import argparse
     ap = argparse.ArgumentParser(description="Compile a lab-figure-interactive scene JSON into standalone HTML.")
-    ap.add_argument("--scene-json", required=True, help="Input scene JSON file")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--scene-json", help="Input scene JSON file")
+    src.add_argument("--from-html", help="Re-make an existing interactive figure HTML with the current "
+                     "viewer code: its embedded data is reused unchanged")
     ap.add_argument("--out", required=True, help="Output .html path")
     ap.add_argument("--igv-genome", help="Enable IGV bridge for this genome (e.g. mm39, hg38)")
     ap.add_argument("--igv-manifest", help="Optional IGV gallery TSV/JSONL manifest or igver PNG directory")
     ap.add_argument("--igv-config", help="Optional multi-project igv_tracks.json path (bams + gallery_dir)")
     ap.add_argument("--igv-server", help="Optional live igv_locus_server URL (default http://127.0.0.1:8765)")
     args = ap.parse_args()
-    with open(args.scene_json, "r", encoding="utf-8") as fh:
-        scene = json.load(fh)
-    if _IGV_BRIDGE is not None and "igv" not in scene:
+    if args.from_html:
+        if os.path.abspath(args.from_html) == os.path.abspath(args.out):
+            ap.error("--out must be a new file: the input figure is never overwritten")
+        with open(args.from_html, "r", encoding="utf-8") as fh:
+            scene = scene_from_html(fh.read())
+    else:
+        with open(args.scene_json, "r", encoding="utf-8") as fh:
+            scene = json.load(fh)
+    if _IGV_BRIDGE is not None and "igv" not in scene and not args.from_html:
         has_gen = _detect_genomic_columns(scene.get("panels", []))
         if args.igv_genome or args.igv_manifest or args.igv_config or args.igv_server or has_gen:
             spec = {}

@@ -196,6 +196,19 @@ DOM-per-dot SVG wrappers:
   every panel, broadcasts live selection events (`postMessage`) when paired in
   the Split-Screen Atlas, and appends `#select=<label>&focus=1` deep-links to
   companion figures listed in `linked_figures=[...]`.
+- **Mark by name from a host page:** a page that embeds the figure in a frame
+  can post `{type: "lab-figure-mark", names: ["IFNG"]}` to it. The figure marks
+  every item whose label contains that name as a whole word, ignoring case
+  (`IFNG` marks `Cohort1 treated IFNG`, not `IFNGR1`), and answers with
+  `{type: "lab-figure-marked", matches: N, panels: [...], counts: {...}}`. An
+  empty list clears the marks. Add `panel: "B"` to name the panel the reader
+  chose: that panel gets a frame and full-strength marks, other panels a
+  fainter mark, and the answer adds `panel`, `inPanel` (items marked there)
+  and `panelMarked` (`"items"`; `"title"` when the name stands only in that
+  panel's title or axis label, so only the frame is drawn; `"none"`). The
+  mark colour is the candidate furthest from every series colour of the
+  figure, chosen per theme and returned as `ring`.
+  Living Manuscripts uses this to go from a gene name in the text to its panel.
 - **Lineage & Run Figure Atlas (`build_figure_atlas`):** Pass `upstream=[...]`,
   `script=...`, `linked_figures=[...]`, and `downstream=[...]` to
   `save_figure()` to display provenance inside the Data Inspector. Run
@@ -209,6 +222,45 @@ DOM-per-dot SVG wrappers:
   1. `attach_point_data(artist, df, label_col="gene")` right after `ax.scatter` / `ax.plot` / `ax.bar`.
   2. `save_figure(fig, stem, data=df)` (or `data={ax: df}` / `data={artist: df}`).
   3. Zero extra code: nearest `ax.text` / `ax.annotate` labels auto-link to their points, and coordinates + series + heatmap cell values are always inspectable.
+- **Legend on the figure itself:** the legend is drawn on the drawing surface,
+  under the panels it explains, so the **PNG 2×** export always carries it. Two
+  colour systems in one figure get two legends, each starting with its panel
+  letters (`A:` and `B–F:`). Click a legend entry to hide or show that series;
+  a hidden series is left out of the exported legend and named in a note there.
+  Legend text is never invented: it comes from named series, from a Matplotlib
+  legend you drew (`ax.legend()` / `fig.legend()`, carried over word for word),
+  or from a category column that the point colours follow one to one. A name
+  the panel already shows as its title or on its own axis gets no entry.
+- **Keys that are not a named series:** a continuous colour scale gets a small
+  colour bar in the legend (scale name, lowest value, bar, highest value), and a
+  size scale gets sized dots. The R companion writes both from the plot's own
+  scales. A mark the series names cannot explain (an asterisk, a fitted line, a
+  ring, a dashed reference line) gets a key only when the figure script names
+  it: `save_figure_4fmt(p, stem, legend_keys = list(B = list(list(label =
+  "p < 0.05", kind = "glyph", glyph = "*"))))`. Kinds: `box`, `line`, `dash`,
+  `point`, `ring`, `glyph`. The list is named by the panel letter the viewer
+  shows; a letter that is not in the figure stops the export. In a scene these
+  are entries of the panel's `legend` list with `key: true`.
+- **Upright value labels:** a text drawn at 90 degrees (`angle = 90` in ggplot2,
+  `rotation=90` in Matplotlib) stays upright in the interactive figure, is
+  measured as an upright box, and is only ever moved up or down, so it stays on
+  its own bar. Use it when a value label is wider than its bar.
+- **A frame narrower than 860 px:** the figure is first laid out at the frame's
+  own width. If its labels do not fit there, it is laid out on a wider drawing
+  (the narrowest of 660, 720, 760, 800, 830, 860 px where nothing overlaps or
+  is cut, no note is pushed onto a bar, and values in neighbouring cells do
+  not run together) and the whole drawing is shown smaller, as a picture would be.
+  Clicking, zooming, the legend and the panel buttons work as before. The
+  drawing is never shown below 65 % (the viewer's 10 px text stays 6.5 px, about
+  5 pt, on screen); in a frame narrower than about 560 px a busy figure can
+  therefore still have findings. Expanding one panel shows it at full size.
+  The PNG export is the full-size drawing.
+- **Labels are made to fit before anything is cut:** long panel titles and axis
+  labels wrap, then use smaller type; crowded category tick labels wrap, then
+  slant, then stand upright, the same way across a row of panels; a label inside
+  a plot that sits on another label, on a reference line or on another item's
+  mark is moved to the nearest free spot. Cutting with "…" is the last resort
+  and the fit check always reports it.
 - **Verify the HTML:**
 
 ```python
@@ -223,6 +275,118 @@ verify_interactive_html("figures/html/volcano_all_contrasts.html")
   6-point multi-viewport browser QA checklist in `bio-skills` →
   `analysis-gotchas/references/interactive_html_qa.md`.
 
+## Do the labels fit? (fit check)
+
+Two layers. Layer A is measured and should run on every figure build. Layer B
+is a look by a reviewer, on request and before a release.
+
+### Layer A: measured
+
+```bash
+python3 science-skills/lab-figure-format/fit_check.py figures/html/my_figure.html
+python3 science-skills/lab-figure-format/fit_check.py manuscript.html \
+    --export-png out/png --json out/fit.json      # every figure a manuscript page embeds
+```
+
+It opens each figure in headless Firefox inside a frame, the way a manuscript
+embeds it, at 860 × 720 px (the manuscript frame) and 420 × 720 px (a phone),
+light and dark, and prints each finding in plain words with the panel, the
+position and the size in pixels:
+
+| finding | meaning |
+|---|---|
+| `text-overlap` | two pieces of text are printed over each other |
+| `figure-edge` | text runs past the edge of the figure |
+| `panel-edge` | a label inside a plot is cut off at its panel edge, or outside text runs into another panel |
+| `cut-short` | text was shortened with "…" (by the viewer, or already when the figure was made) |
+| `label-over-mark` | a label crosses a reference line or a line or point of another item |
+| `no-legend` | a panel uses several colours and the picture does not name them |
+| `label-far` | a label inside the plot was moved so far that it no longer sits beside the mark it names (more than 1.5 lines, at least 12 px, further than where the script put it) |
+| `low-contrast` | a label printed on a bar or cell has a colour that hardly stands out from it (contrast under 3, measured on the colour actually drawn, light and dark) |
+| `small-in-bar` | a value printed inside a bar is too small to read at the size the drawing is shown (its digits under 6.5 px tall on screen) and there was no clear spot just beyond the bar end to put it |
+| `small-in-cell` | a value printed in a heat-map cell is too small to read at the size the drawing is shown (its digits under 6.5 px tall on screen); reported only, the value stays in its cell |
+
+Exit status: `0` no findings, `1` findings, `2` a figure could not be measured
+(made with older code: re-make it), `3` **not checked** because no browser is
+installed. Never read status 3 as a pass. `--export-png` also saves the figure's
+own PNG export, which is the picture to hand to layer B.
+
+Each report also carries notes that are not findings: which labels the viewer
+moved, which tick labels it thinned, and how many labels are printed on a bar
+or cell (a moved label is not put further onto a bar than it already was, unless it would otherwise be cut off at the panel edge;
+and it stays beside the mark it names: if no clear spot is that close, it stays where the script put it and the overlap is reported,
+or, when it was cut off or printed over another label, it goes to the nearest spot beside its mark that is clear of text, even over another point).
+
+What it does not flag, by design: greys on unnamed layers (error bars, single
+data points over bars), bars whose colour only repeats their own axis position,
+and the placement of text over bars or heat-map cells (labels are often put there on purpose;
+only their colour, by `low-contrast`, and their size, by `small-in-bar` and `small-in-cell`, are judged).
+
+When a narrow frame shows the drawing smaller and a value printed inside a bar would have
+digits under 6.5 px tall on screen (digit height is taken as 0.716 of the font size; for the
+usual 10 px label that is below about 90 %), the viewer puts the value just beyond the end of
+its bar: above a standing bar, past the end of a lying one, in the theme's text colour. It goes
+there only if that spot is inside the panel and clear of other labels, of other bars and of every
+point or line; otherwise the value stays and `small-in-bar` reports it. Values in heat-map cells
+are never moved: one whose digits would be under 6.5 px on screen is reported as `small-in-cell`
+(text without a digit is not counted). This covers heat maps drawn as cells, as the R companion
+writes a `geom_tile`; a heat map drawn as one image (matplotlib `imshow` or `pcolormesh`) is not
+checked for this yet. At full size nothing changes. In choosing how wide to lay out a narrow-frame drawing, a value left small
+inside its bar only breaks ties, and a value small in a cell breaks a tie after that: a width where labels crowd onto bars or each other,
+or where text is cut, is worse. In the dark theme the viewer already switches a
+label on a bar to white or near-black when its own colour has contrast under 3; in the light theme it
+keeps the colour the script chose, as the PNG and PDF do, so the fix belongs in the script.
+
+A figure made before this check can be re-made without re-running its script;
+its stored data is reused unchanged and the input file is never overwritten:
+
+```bash
+python3 science-skills/lab-figure-format/interactive_html.py \
+    --from-html old_figure.html --out new_figure.html
+```
+
+Limits worth knowing. A row of many panels cannot fit a 420 px frame: the viewer
+shows the drawing smaller but stops at 65 %, the check reports what is left, and
+the viewer does not re-flow panels. The report line says how small a drawing is
+shown ("shown at 74%, smallest text 7.4 px"); the exported PNG is the full-size
+drawing, so shrink it by that percentage to see what the reader sees. Only what the figure
+data stores can be shown: a name that was cut when the figure was made and is
+not stored anywhere else stays cut and is reported. Set `"fit": "off"` in a
+scene to switch the fixes and the drawn legend off (used by the tests).
+
+**Static files (PNG, PDF, SVG).** `save_figure()` calls
+`check_figure_legend(fig)` and prints a warning for every axes that uses
+several colours and has no legend. Add `ax.legend()` or `fig.legend()`; the
+same legend then reaches the interactive figure.
+
+### Layer B: visual review
+
+Measurement cannot judge whether a figure reads well. Before a release, or
+when asked, a reviewer (a person, or a separate agent that did not make the
+figure) looks at each exported PNG, whole and then panel by panel, and answers
+this checklist. Each "no" comes back as a fix request naming the panel.
+
+1. **Legend tied to its marks.** Is every colour, line style and marker named,
+   and is it clear which panels each legend belongs to?
+2. **Nothing overlaps or bleeds.** Does any text touch other text, a data mark
+   or a neighbouring panel? Does a label read as if it belonged to the wrong
+   panel?
+3. **Nothing lost.** Is any title, axis label or tick label cut with "…"? Are
+   tick labels missing where the reader needs them?
+4. **Smallest text readable.** Can the smallest text be read at the size the
+   figure will be shown (no smaller than about 5 pt in print)?
+5. **Colours distinguishable.** Can neighbouring colours be told apart, also in
+   grey print and for colour-blind readers? Is the same thing the same colour
+   in every panel, and are different things different colours?
+6. **Smallest mark visible.** Can the thinnest line and smallest point be seen?
+7. **Leader lines and moved labels.** Is it still obvious which mark each label
+   belongs to, including labels the viewer moved (layer A lists them)?
+8. **Says what it shows.** Do the title and axis labels, with units, match the
+   data drawn?
+
+The review ends with **pass**, or a numbered list of fixes; fix and repeat
+until it passes. Record the verdict next to the figure.
+
 ## R / ggplot2 companion
 
 R scripts can mint the exact same 4-format output (using the same Canvas HTML
@@ -233,6 +397,8 @@ translates `geom_point`/`jitter`, `geom_line`/`path`, `geom_col`/`bar`/`rect`,
 `geom_tile` heatmaps, `geom_boxplot`, `geom_errorbar`/`errorbarh`/`linerange`/`pointrange`,
 `geom_segment`, `geom_smooth`, `geom_ribbon`/`area`, `geom_hline`/`vline`/`abline`,
 `geom_text`/`label`/`ggrepel`, `coord_flip()`, and `scale_*_log10()`.
+Category names on axes and line breaks in text labels are passed on in full;
+the viewer makes them fit (see the fit check above).
 For dense genomics plots (>5,000 points) or click-a-dot IGV bridges, prefer
 Python/Matplotlib + `save_figure()` directly so full DataFrame metadata packs
 into compressed TypedArrays.

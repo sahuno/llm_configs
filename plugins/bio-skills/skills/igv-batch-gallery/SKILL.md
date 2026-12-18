@@ -12,6 +12,9 @@ author: Samuel Ahuno
 
 # High-Throughput IGV Batch Rendering & Gallery Bridge
 
+
+> **Opt-in IGV 3.0.0-beta.9 (added 2026-12-12).** The default image stays IGV 2.19.8. To render with the IGV 3 beta, pass `--sif /data1/greenbab/software/images/igver_1.3.1_igv3.0.0-beta.9.sif` and leave `--igv-sh` at its default (in that image `/opt/IGV_2.19.8` is a symlink to the beta). Only on request: snapshot height and coverage colouring differ from 2.19.8, the speed benchmarks below were measured on 2.19.8, and a gallery must not mix the two versions. `igv_batch_turbo.py` itself has **not** been run against the beta image (only igver 1.3.1 has: 31/33 of its e2e cases pass); render a 5-locus pilot and open the PNGs before a full gallery.
+
 ## Which IGV Tool Should You Use? (No Overlap)
 
 | Need | Use this skill / engine | Latency / Scale |

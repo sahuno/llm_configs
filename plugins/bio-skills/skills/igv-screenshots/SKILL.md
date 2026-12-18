@@ -57,6 +57,8 @@ wc -l regions.bed
 
 On MSKCC HPC, prefer the local SIF `/data1/greenbab/software/images/igver_latest.sif` (points to `igver_1.3.1_igv2.19.8.sif`) over `docker://sahuno/igver:latest` to avoid pull latency.
 
+**Opt-in IGV 3.0.0-beta.9 image (added 2026-12-12).** `igver_latest.sif` stays on IGV 2.19.8 (the default for all lab figures). To try the IGV 3 beta, swap only the image path: `/data1/greenbab/software/images/igver_1.3.1_igv3.0.0-beta.9.sif` (same igver 1.3.1, same commands, same `--no-singularity` rule; inside it `/opt/IGV_2.19.8` is a symlink to `/opt/IGV_3.0.0-beta.9`, and `/opt/IGV_VERSION` names the real version). Use it only when the user asks for IGV 3 or the beta: its PNGs are 1150x400 where 2.19.8 gives 1150x512, and the coverage track draws fewer coloured mismatch bars, so do not mix the two images within one figure set. Say which IGV version made a figure when you report it. There is no final IGV 3.0.0 release yet. Gate (2026-12-12, igver e2e suite, 33 cases): 33/33 on the 2.19.8 image, 31/33 on the beta image; the 2 misses (E1, E8) still wrote their PNGs and fail only a log check, because IGV 3 prints `Loading genome:` twice per run.
+
 ### Standard Screenshot
 
 ```bash
