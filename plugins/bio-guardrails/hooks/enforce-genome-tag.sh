@@ -35,6 +35,18 @@ has_genome_tag() {
   return 1
 }
 
+# --- Helper: is this a throwaway location? ---
+# Scratch files are not project outputs, so they need no build tag. Without
+# this, `curl ... -o /tmp/genes.gtf` and `... > /tmp/n.bed` were refused
+# (added 2026-12-18).
+is_scratch_path() {
+  case "$1" in
+    /tmp/*|/private/tmp/*|/var/folders/*|/private/var/folders/*|/dev/*) return 0 ;;
+  esac
+  [ -n "${TMPDIR:-}" ] && case "$1" in "${TMPDIR%/}"/*) return 0 ;; esac
+  return 1
+}
+
 # ============================================================
 # CHECK: Write/Edit tool — file being created/modified
 # ============================================================
@@ -43,7 +55,7 @@ if [ "$TOOL_NAME" = "Write" ] || [ "$TOOL_NAME" = "Edit" ]; then
   [ -z "$FILE_PATH" ] && exit 0
 
   # Only check genomic file types
-  if echo "$FILE_PATH" | grep -qiE "$GENOMIC_EXTS"; then
+  if echo "$FILE_PATH" | grep -qiE "$GENOMIC_EXTS" && ! is_scratch_path "$FILE_PATH"; then
     if ! has_genome_tag "$FILE_PATH"; then
       echo "BLOCKED: Genomic file '$FILE_PATH' is missing a genome build tag. All genomic output files must include the genome build in both the filename and parent directory. Expected pattern: {sample}.{genome_build}.{description}.{ext} under data/processed/{genome_build}/. Valid tags: mm10, mm39, GRCm39, hg38, GRCh38, hg19, GRCh37, t2t, chm13." >&2
       exit 2
@@ -72,7 +84,7 @@ if [ "$TOOL_NAME" = "Bash" ]; then
 
   for outfile in $ALL_OUTPUTS; do
     # Only check genomic file types
-    if echo "$outfile" | grep -qiE "$GENOMIC_EXTS"; then
+    if echo "$outfile" | grep -qiE "$GENOMIC_EXTS" && ! is_scratch_path "$outfile"; then
       if ! has_genome_tag "$outfile"; then
         echo "BLOCKED: Command produces genomic file '$outfile' without a genome build tag. All genomic output files must include the genome build in the filename. Expected pattern: {sample}.{genome_build}.{description}.{ext}. Valid tags: mm10, mm39, GRCm39, hg38, GRCh38, hg19, GRCh37, t2t, chm13." >&2
         exit 2

@@ -23,8 +23,12 @@ if echo "$COMMAND" | grep -qE 'rm\s+(-[a-zA-Z]*f[a-zA-Z]*\s+|.*)(data/raw|data/i
   exit 2
 fi
 
-# Block broad rm -rf that could wipe project dirs
-if echo "$COMMAND" | grep -qE 'rm\s+-rf\s+(\.|\.\.|\*|/data1)'; then
+# Block broad rm -rf that could wipe project dirs: the target is the current
+# or parent directory itself (. .. ./ ../ *), or anything under /data1.
+# The target must be a whole word. Until 2026-12-18 the pattern was
+# (\.|\.\.|\*|/data1) with nothing after it, so any name that merely began
+# with a dot was refused: ./build, .pytest_cache, .next.
+if echo "$COMMAND" | grep -qE "rm\s+-rf\s+((\.|\.\.)/?|\*|/data1\S*)(\s|\$|[;&|)'\"])"; then
   echo "BLOCKED: Refusing broad rm -rf that could destroy project data. Be more specific." >&2
   exit 2
 fi
