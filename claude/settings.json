@@ -258,6 +258,7 @@
     }
   },
   "effortLevel": "high",
+  "skillListingBudgetFraction": 0.02,
   "modelSettings": {
     "claude-opus-5": {
       "effortLevel": "xhigh"
