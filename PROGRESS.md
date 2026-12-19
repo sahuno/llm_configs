@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Nothing waiting on Samuel. Optional: decide whether the node name in the hpc-site partitions reference stays public
+next_action: Nothing waiting on Samuel
 blockers: none
 updated: 2026-12-18
 shared_copy: none
@@ -40,6 +40,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-18 20:17 · Claude Fable 5.2 · Node-name question closed; Aside skill description narrowed again after it was overwritten
+- **Done:** Samuel 2026-12-18: the nodes he can reach are shared and change all the time, so a node name in the public partitions reference is not private. Question closed, file unchanged. The aside-browser description in ~/.claude/skills had been put back to the vendor text at 19:57 (file rewritten, not by this session); narrowed it again.
+- **Key paths:** PROGRESS.md; ~/.claude/skills/aside-browser/SKILL.md (outside this repo)
+- **Commands that worked:** none
+- **Known issues / blockers:** Whatever rewrites aside-browser/SKILL.md (probably the Aside app) may do so again. The exclude lists in mskcc_partitions.md date from 2026-04 and 2026-09 and may be stale, since the node pool changes.
+- **Exact next steps:** If the Aside description reverts again, find the writer or hold the narrowing somewhere it does not overwrite. Ledger entry is local only.
 
 ### 2026-12-18 19:21 · Claude Fable 5.2 · Checked the 2026-12-18 fixes in a new session: all in effect; skill list no longer cut
 - **Done:** Read-only check. Skill list at session start: 22 of 77 descriptions cut on 12-18 morning, 0 of 76 cut now, so the skillListingBudgetFraction line stays. Delete guardrail runs from the source folder: a broad delete is refused, a dot-named scratch folder and a scratch .bed file are allowed. Guardrail tests 63/45/64 pass; singularity ledger tests 113 pass; page-check tests pass. ledger-hook on iris has the same checksum as the Mac copy. Rule-file, Codex/Gemini pointer and skill text edits are present in the live files. None of the reworded private names is in the public ledger or its history; one node name was already public since 2026-09-30 in the hpc-site partitions reference.
