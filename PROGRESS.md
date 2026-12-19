@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Nothing waiting on Samuel
+next_action: Samuel: go to send the node-status update to GitHub; then read the five queued test results
 blockers: none
 updated: 2026-12-18
 shared_copy: none
@@ -40,6 +40,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-18 22:11 · Claude Fable 5.2 · Node sweep 2026-12-18: old exclude lists were stale; mskcc_partitions.md updated (hpc-site 1.2.2)
+- **Done:** Ran one 1-cpu test job on each of 295 nodes (230 cpushort, 65 componc_cpu); 283 answered, all see the conda env and write logs to the shared disk. Five of the six nodes excluded since 2026-09-29 pass; isca021 untested (node full). isca071 single-core timing 1.48 s vs median 1.52 s for 133 same-type cpushort nodes; 32-thread retest did not start. cpushort now has seven processor types (single-core loop medians 1.10 to 1.80 s). Rewrote the node sections of the reference with these results; updated the reviewed-lines list; hpc-site 1.2.1 to 1.2.2. Sweep jobs were submitted with plain sbatch from the login node, not iris sbatch, to avoid 295 automatic ledger entries; this entry is the record.
+- **Key paths:** plugins/hpc-site/skills/mskcc-hpc/references/mskcc_partitions.md; plugins/hpc-site/.claude-plugin/plugin.json; docs/site-path-allowlist.tsv; on iris: scratch/nodecheck_20261218/ (nodesweep.sh, summ.sh, mt.sh, logs/, mt/)
+- **Commands that worked:** iris sh 'bash /data1/greenbab/users/ahunos/scratch/nodecheck_20261218/summ.sh'; bash tools/audit_site_paths.sh  # unreviewed 14, same as before the edit
+- **Known issues / blockers:** Five jobs still queued on iris and harmless (seconds each): the isca021 test (job name nodechk) and four 32-core speed tests on isca071, isca050, isca052 and one more (job name nodemt). 11 cpushort nodes never answered. Installed hpc-site copies on the Mac and iris are not updated. Not sent to GitHub.
+- **Exact next steps:** When the queued jobs have run: read logs/isca021.log and mt/*.log in the sweep folder and update the isca021 and isca071 lines. Samuel: go to send to GitHub.
 
 ### 2026-12-18 20:17 · Claude Fable 5.2 · Node-name question closed; Aside skill description narrowed again after it was overwritten
 - **Done:** Samuel 2026-12-18: the nodes he can reach are shared and change all the time, so a node name in the public partitions reference is not private. Question closed, file unchanged. The aside-browser description in ~/.claude/skills had been put back to the vendor text at 19:57 (file rewritten, not by this session); narrowed it again.

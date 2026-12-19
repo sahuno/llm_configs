@@ -12,7 +12,7 @@ plugins/hpc-site/README.md	EVIDENCE	1aa200baab43f09bdd31c04927324f3f	Site config
 plugins/hpc-site/skills/mskcc-hpc/references/gnu_time.md	EVIDENCE	ae95064f8e72462a3697315b7ba31177	- **Don't hardcode `/usr/bin/time` in benchmark wrappers.** Resolve dynamically: prefer a sibling of the tool's binary (
 plugins/hpc-site/skills/mskcc-hpc/references/vllm_iris.md	EVIDENCE	e162f1e6b4dd0a4a50dd7a97bcffd7ba	## Partition + GPU selection (greenbab)
 plugins/hpc-site/skills/mskcc-hpc/references/mskcc_partitions.md	EVIDENCE	1857a55286fd859514063594ae161520	- **The cluster default partition `cpu` is DENIED for the `greenbab` account.** Confirmed 2026-05-05: `scontrol show par
-plugins/hpc-site/skills/mskcc-hpc/references/mskcc_partitions.md	EVIDENCE	cd17d093003df55518124191a4f679bb	- **Use `cpushort` for short benchmark/exploration/per-sample jobs**, not `componc_cpu`. componc_cpu is project-specific
+plugins/hpc-site/skills/mskcc-hpc/references/mskcc_partitions.md	EVIDENCE	3d2565d6019134a88982d90585728d91	- **Use `cpushort` for short benchmark/exploration/per-sample jobs**, not `componc_cpu`. componc_cpu is project-specific
 plugins/hpc-site/skills/mskcc-hpc/references/mskcc_partitions.md	EVIDENCE	71e70e8c78ad574b81e4d4b4da08f1ba	- **Other usable partitions when cpushort is busy**: `componc_cpu` (same hardware tier, 7-day limit, project-allocated f
 plugins/hpc-site/skills/mskcc-hpc/references/mskcc_partitions.md	EVIDENCE	071f8cea856823ae8596acc98b78473d	- **Quick check before submitting**: `mcp__slurm__slurm_queue_info partition=cpushort` shows idle/mixed/allocated node c
 plugins/hpc-site/skills/mskcc-hpc/references/apptainer_vs_conda.md	EVIDENCE	ef15fbf84cad320f9178d20102324eb6	- **For short, high-fan-out HTSlib/samtools/bcftools/htslib-tool invocations on MSKCC HPC, prefer the apptainer SIF over
@@ -95,7 +95,6 @@ plugins/bio-skills/skills/chimeric-read-validation/SKILL.md	EVIDENCE	4169fd09db9
 plugins/hpc-site/skills/mskcc-hpc/references/mskcc_partitions.md	EVIDENCE	bb0460324a62454e6a67380310e165f2	scontrol show partition cpu | tr ' ' '\n' | grep DenyAccounts | grep -c greenbab
 plugins/bio-skills/scripts/test_init_project.py	EVIDENCE	53a87b417c9711b78981b4f28806c149	check("keeps cluster facts out of the pipeline", "componc" not in body and "greenbab" not in body)
 plugins/bio-skills/skills/analysis-gotchas/references/verification_discipline.md	EVIDENCE	187b3c438b0a74f4f7f7073c038d6ccb	Learned the hard way in the RetroEM sessions of 2026-09-23 → 09-25 (project lessons log: `/data1/greenbab/users/ahunos
-plugins/hpc-site/skills/mskcc-hpc/references/mskcc_partitions.md	EVIDENCE	0bf6fd038d8328039082cdc1badfd49e	- isca018 and isca021 (componc_cpu) cannot see `/home/ahunos/miniforge3` (`ls: cannot access '/home/ahunos/miniforge3/en
 plugins/hpc-site/skills/mskcc-hpc/references/vllm_iris.md	EVIDENCE	eeb44da9c8c7a1051a21333c32c169d3	  `/data1/greenbab/software/models/README_glm53_flash.md` §8f.
 plugins/hpc-site/skills/mskcc-hpc/references/vllm_iris.md	EVIDENCE	14aa380ee74f71acb8f789b1ac4bc782	`glm53-flash` tag). Full write-up: `/data1/greenbab/software/models/README_glm53_flash.md` section 8c.
 plugins/hpc-site/skills/mskcc-hpc/references/vllm_iris.md	EVIDENCE	5d8b784eaebe5d733e5b39dcb98adcb5	- `/data1/greenbab/software/models/README_glm53_flash.md` — the full GLM-5.3-Flash bring-up: TP=4 (not TP=8), max_num_
