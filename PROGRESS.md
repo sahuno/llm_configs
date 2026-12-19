@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: New session: check the skill list is no longer cut. Samuel: go/no on side branch figure-fit-2 (from 2026-12-14)
+next_action: Nothing waiting on Samuel. Optional: decide whether the node name in the hpc-site partitions reference stays public
 blockers: none
 updated: 2026-12-18
 shared_copy: none
@@ -40,6 +40,20 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-18 19:21 · Claude Fable 5.2 · Checked the 2026-12-18 fixes in a new session: all in effect; skill list no longer cut
+- **Done:** Read-only check. Skill list at session start: 22 of 77 descriptions cut on 12-18 morning, 0 of 76 cut now, so the skillListingBudgetFraction line stays. Delete guardrail runs from the source folder: a broad delete is refused, a dot-named scratch folder and a scratch .bed file are allowed. Guardrail tests 63/45/64 pass; singularity ledger tests 113 pass; page-check tests pass. ledger-hook on iris has the same checksum as the Mac copy. Rule-file, Codex/Gemini pointer and skill text edits are present in the live files. None of the reworded private names is in the public ledger or its history; one node name was already public since 2026-09-30 in the hpc-site partitions reference.
+- **Key paths:** PROGRESS.md (this entry only)
+- **Commands that worked:** bash plugins/bio-guardrails/tests/test_hooks.sh; git log -S<name> origin/main
+- **Known issues / blockers:** Not checked: guardrail copies on iris and denkyem; Codex and .agents copies of use-railway. Installed-plugin record still says bio-guardrails 1.2.1 though the hooks run from the source folder. Unsent: this ledger entry and the figure-fit-2 closure; dotfiles private note 0becb8f; settings.json model and two plugin switches.
+- **Exact next steps:** Samuel: say go to send the dotfiles private note and the ledger entries to GitHub. Optional: decide whether the node name in plugins/hpc-site/skills/mskcc-hpc/references/mskcc_partitions.md should stay public.
+
+### 2026-12-18 15:39 · Claude (Fable 5.2) · Side branch figure-fit-2 is already in main; that open question is closed
+- **Done:** Checked GitHub: figure-fit-2 has 0 saves that main lacks (its small-in-cell change, 5f084ed, is in main). The go/no carried in next_action since 2026-12-14 needs no answer. Ledger and settings line confirmed on GitHub (643eb8b); local and GitHub main match.
+- **Key paths:** PROGRESS.md
+- **Commands that worked:** git rev-list --count origin/main..origin/figure-fit-2  # 0
+- **Known issues / blockers:** This entry and the header change are local only.
+- **Exact next steps:** New session: check the skill list is no longer cut; if it still is, remove skillListingBudgetFraction from claude/settings.json.
 
 ### 2026-12-18 15:36 · Claude (Fable 5.2) · Ledger and the skill-list setting sent to GitHub; ledger check updated on iris
 - **Done:** Samuel said go [user said, 2026-12-18]. (1) Read the 13 unsent ledger entries before upload: 24 lines named a private repository, cluster project paths, a node, a numeric cluster user id and manuscript file names. Replaced those with placeholders here; the original lines are in the private dotfiles note. (2) claude/settings.json: committed only the skillListingBudgetFraction line; the model and two plugin switches changed on this Mac by other sessions stay unsent. (3) iris: ~/.local/bin/ledger-hook replaced with today's version (it was the 2026-10-11 version, unedited there); old copy kept beside it as ledger-hook.before-2026-12-18; checksum matches the Mac copy and bash -n passes.
