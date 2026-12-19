@@ -3,7 +3,7 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Samuel: go to send the node-status update to GitHub; then read the five queued test results
+next_action: Next session: read the five queued node-test results on iris and update two lines; nothing waiting on Samuel
 blockers: none
 updated: 2026-12-18
 shared_copy: none
@@ -40,6 +40,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-18 22:18 · Claude Fable 5.2 · Synced: node-status update on GitHub; iris repo and its hpc-site and bio-guardrails plugins at 1.2.2
+- **Done:** Samuel said sync. Pushed main (e14fd44). On iris: fast-forwarded apps/llm_configs by 7 saves, then updated hpc-site and bio-guardrails from 1.2.1 to 1.2.2; the installed copies contain the Node status section and the scratch-file exemption.
+- **Key paths:** PROGRESS.md
+- **Commands that worked:** iris sh 'claude plugin update hpc-site@sahuno'
+- **Known issues / blockers:** Mac: hpc-site is switched off globally and bio-guardrails runs from the source folder, so nothing to update. denkyem not touched. Five test jobs still queued on iris (isca021 test, four 32-core speed tests). This entry is local only.
+- **Exact next steps:** Read scratch/nodecheck_20261218/logs/isca021.log and mt/*.log on iris once those jobs have run; update the isca021 and isca071 lines.
 
 ### 2026-12-18 22:11 · Claude Fable 5.2 · Node sweep 2026-12-18: old exclude lists were stale; mskcc_partitions.md updated (hpc-site 1.2.2)
 - **Done:** Ran one 1-cpu test job on each of 295 nodes (230 cpushort, 65 componc_cpu); 283 answered, all see the conda env and write logs to the shared disk. Five of the six nodes excluded since 2026-09-29 pass; isca021 untested (node full). isca071 single-core timing 1.48 s vs median 1.52 s for 133 same-type cpushort nodes; 32-thread retest did not start. cpushort now has seven processor types (single-core loop medians 1.10 to 1.80 s). Rewrote the node sections of the reference with these results; updated the reviewed-lines list; hpc-site 1.2.1 to 1.2.2. Sweep jobs were submitted with plain sbatch from the login node, not iris sbatch, to avoid 295 automatic ledger entries; this entry is the record.
