@@ -3,9 +3,9 @@ project: llm_configs
 status: active
 owner: Samuel Ahuno
 team: Samuel only
-next_action: Next session: read the five queued node-test results on iris and update two lines; nothing waiting on Samuel
+next_action: Samuel: go to send the isca021 update to GitHub and iris
 blockers: none
-updated: 2026-12-18
+updated: 2026-12-19
 shared_copy: none
 ---
 
@@ -40,6 +40,13 @@ This ledger was seeded on 2026-09-18 from `/Users/sahuno/projects/personal/secon
 - 2026-12-08 · bio-guardrails hooks keep WARN-AND-PASS when no JSON backend exists (neither jq nor python3) · blocking would stop every Bash/Write/Edit call on such a machine, and the unparseable-input hole is already closed in the four blocking hooks; Fable left it to the user and Claude recommended this · revisit only if `which jq python3` inside the sclaude container shows neither · by Samuel (accepted Claude's recommendation)
 
 ## Log
+
+### 2026-12-19 22:28 · Claude Fable 5.2 · isca021 passes; old six-node list traced to the LongReadsRetroEM project instruction file and replaced there
+- **Done:** Samuel saw an Antigravity session on iris still excluding the six September nodes. Cause: that project's own AGENTS.md line 8 hard-coded the list (plus older job scripts and docs there); it never read mskcc_partitions.md. Replaced the list in that AGENTS.md with a pointer to the reference (copy of the old file kept in scratch/nodecheck_20261218/). isca021 test ran: env ok, log written; reference updated to say all six pass. isca071 32-thread test ran (5.32 s twice) but its three comparison nodes are still queued, so no verdict.
+- **Key paths:** plugins/hpc-site/skills/mskcc-hpc/references/mskcc_partitions.md; on iris: apps/LongReadsRetroEM_v2_teamwork/AGENTS.md (not saved to that project's history)
+- **Commands that worked:** bash tools/audit_site_paths.sh  # unreviewed 14, unchanged
+- **Known issues / blockers:** Reference edit is local only: not on GitHub, not on iris. Running agent sessions keep the old list in memory. Old job scripts in the project still carry the exclude flag; harmless. Three comparison speed tests still queued.
+- **Exact next steps:** Samuel: go to send the isca021 line to GitHub and iris. Then read mt/*.log for the isca071 comparison.
 
 ### 2026-12-18 22:18 · Claude Fable 5.2 · Synced: node-status update on GitHub; iris repo and its hpc-site and bio-guardrails plugins at 1.2.2
 - **Done:** Samuel said sync. Pushed main (e14fd44). On iris: fast-forwarded apps/llm_configs by 7 saves, then updated hpc-site and bio-guardrails from 1.2.1 to 1.2.2; the installed copies contain the Node status section and the scratch-file exemption.
